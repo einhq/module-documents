@@ -1,0 +1,93 @@
+#!ts
+/** document-view — save a view of the library under a name, pin it to one's sidebar, or take it away. */
+import type { CmdReturn, Command } from '@ein/client';
+import { collectUnknownFlags, parseArgs, reportUnknownFlags } from '@ein/client';
+import type { DocumentView } from '@documents/api';
+import { CORRESPONDENT, DOCUMENT_TYPE, DocumentError, fail, labelSlugIfAny } from '@documents/store';
+import { findView, listViews, pinView, removeView, saveView } from '@documents/views';
+
+const documentView = async (cmd: Command): CmdReturn => {
+  const unknown: string[] = [];
+  const flags = parseArgs(cmd.args, {
+    string: ['correspondent', 'type', 'tag', 'from', 'to', 'words', 'field', 'sort', 'columns'],
+    collect: ['field'],
+    boolean: ['inbox', 'mine', 'pin', 'unpin', 'remove'],
+    unknown: collectUnknownFlags(unknown),
+  });
+  if (await reportUnknownFlags(cmd, unknown)) return 1;
+  try {
+    const name = flags._.map(String).join(' ').trim();
+    if (!name) throw new DocumentError('missing view name');
+    const known = findView(await listViews(cmd), name);
+    const fields = (Array.isArray(flags.field) ? flags.field : flags.field ? [flags.field] : []).map(String);
+    // Any of these given saves the view; named alone, a view there is is only pinned, unpinned or removed.
+    const asked = fields.length > 0 ||
+      ['correspondent', 'type', 'tag', 'from', 'to', 'words', 'sort', 'columns', 'inbox', 'mine'].some((flag) => flags[flag] !== undefined && flags[flag] !== false);
+    let view: DocumentView;
+    if (flags.remove) {
+      if (!known) throw new DocumentError(`no view ${name}`);
+      await removeView(cmd, known);
+      if (cmd.json) await cmd.writeJSON(known satisfies DocumentView);
+      else await cmd.writeLn(`removed ${known.path}`);
+      return 0;
+    }
+    if (asked || !known) {
+      const [by, dir = 'desc'] = flags.sort ? String(flags.sort).split(':') : [];
+      if (dir !== 'asc' && dir !== 'desc') throw new DocumentError(`--sort is date or a field, and :asc or :desc; got '${flags.sort}'`);
+      view = await saveView(cmd, {
+        name,
+        mine: Boolean(flags.mine),
+        filter: {
+          ...(flags.inbox ? { inbox: true } : {}),
+          ...(flags.correspondent ? { correspondent: await labelSlugIfAny(cmd, CORRESPONDENT, String(flags.correspondent)) } : {}),
+          ...(flags.type ? { type: await labelSlugIfAny(cmd, DOCUMENT_TYPE, String(flags.type)) } : {}),
+          ...(flags.tag ? { tag: String(flags.tag) } : {}),
+          ...(flags.from ? { from: String(flags.from) } : {}),
+          ...(flags.to ? { to: String(flags.to) } : {}),
+          ...(flags.words ? { words: String(flags.words) } : {}),
+          ...(fields.length ? { fields } : {}),
+        },
+        ...(by ? { sort: { by: by.trim(), dir } } : {}),
+        columns: flags.columns ? String(flags.columns).split(',').map((each) => each.trim()).filter(Boolean) : [],
+      });
+    } else view = known;
+    if (flags.pin || flags.unpin) view = await pinView(cmd, view, Boolean(flags.pin));
+    if (cmd.json) await cmd.writeJSON(view satisfies DocumentView);
+    else await cmd.writeLn(`${view.path}${view.pinned ? '  (pinned)' : ''}`);
+    return 0;
+  } catch (error) {
+    return await fail(cmd, 'document-view', error);
+  }
+};
+
+documentView.spec = {
+  name: 'document-view',
+  effect: 'write' as const,
+  description:
+    "Save a view of the library under a name, the household's or one's own (--mine), replacing the one of that name: what it narrows to, what it is sorted by and the fields it shows. Named alone, an existing view is pinned to one's own sidebar, unpinned or removed",
+  args: [{ name: 'name', type: 'string' as const, description: "the view's name, as the sidebar and the Documents page show it" }],
+  flags: [
+    { name: 'mine', type: 'bool' as const, description: "one's own view, in ~/.documents/views, rather than the household's" },
+    { name: 'inbox', type: 'bool' as const, description: 'of the inbox rather than the library' },
+    { name: 'correspondent', type: 'string' as const, description: 'only those of this correspondent' },
+    { name: 'type', type: 'string' as const, description: 'only those of this type' },
+    { name: 'tag', type: 'string' as const, description: 'only those with this tag' },
+    { name: 'from', type: 'string' as const, description: 'only those dated from this day or month, or today, today-30' },
+    { name: 'to', type: 'string' as const, description: 'only those dated to this day or month, or today, today+30' },
+    { name: 'words', type: 'string' as const, description: 'only those these words find' },
+    { name: 'field', type: 'string' as const, description: 'a filter on a field, as documents --field takes it, again for each: due<=today+30' },
+    { name: 'sort', type: 'string' as const, description: 'date or a field, and :asc or :desc: due:asc' },
+    { name: 'columns', type: 'string' as const, description: 'the fields its list shows, separated by commas: amount,due' },
+    { name: 'pin', type: 'bool' as const, description: "put it in one's own sidebar, under Documents" },
+    { name: 'unpin', type: 'bool' as const, description: "take it out of one's own sidebar" },
+    { name: 'remove', type: 'bool' as const, description: 'take the view away' },
+  ],
+  examples: [
+    "document-view 'Due this month' --type Invoice --field 'due>=today' --field 'due<=today+30' --sort due:asc --columns amount,due --pin",
+    "document-view 'Insurance' --correspondent 'Kestrel Mutual' --mine",
+    "document-view 'Due this month' --unpin",
+  ],
+  returns: 'The view as it is now.',
+};
+
+export default documentView;

@@ -1,0 +1,28 @@
+name: document-suggest
+description: Suggest a document's correspondent, type and date from its text, once it is read
+
+# A document in the inbox, once its text has vectors (`textVectorsBy`, which the media pipelines
+# write last): the update that writes it is the trigger, and `suggestedAt` passes every later one by.
+# A photo made into a document (`scannedInto`), or a batch scan cut into its documents (`splitInto`),
+# is passed by: the documents are suggested for.
+#
+# The shell's jq reads a field path and nothing more, so each attr is asked on its own.
+triggers:
+  - event: updated
+    nodeType: file
+    wants: text
+    match:
+      nodePath: '/archive/documents/inbox/*'
+    skipIfAttr: suggestedAt
+    filter: |
+      JSON_OUTPUT=1 attrs "$NODE_PATH" | jq -e .textVectorsBy > /dev/null \
+        && ! JSON_OUTPUT=1 attrs "$NODE_PATH" | jq -e .scannedInto > /dev/null \
+        && ! JSON_OUTPUT=1 attrs "$NODE_PATH" | jq -e .splitInto > /dev/null
+
+steps:
+  suggest:
+    command: document-suggest --keep $NODE_PATH
+    description: Suggest its correspondent, type and date
+
+options:
+  maxAttempts: 2

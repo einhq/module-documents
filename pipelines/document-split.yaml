@@ -1,0 +1,27 @@
+name: document-split
+description: Cut a batch scan in the documents inbox into the documents it holds, and read archive serial number stickers
+
+# A PDF put in /archive/documents/inbox, once its bytes are whole (`sha256`, written when the file
+# is closed), or moved there. `pagesReadAt` passes every later update by; the parts a split makes
+# carry it from the start.
+triggers:
+  - &trigger
+    event: updated
+    nodeType: file
+    wants: text
+    match:
+      nodePath: '/archive/documents/inbox/*'
+      mimetype: application/pdf
+    skipIfAttr: pagesReadAt
+    filter: |
+      JSON_OUTPUT=1 attrs "$NODE_PATH" | jq -e .sha256 > /dev/null
+  - <<: *trigger
+    event: moved
+
+steps:
+  split:
+    command: document-split $NODE_PATH
+    description: Read its pages, and cut it at its separator sheets
+
+options:
+  maxAttempts: 3

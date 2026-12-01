@@ -1,0 +1,38 @@
+#!ts
+/** document-set — say what a document is: its title, correspondent, type, date, tags, archive serial number and note. */
+import type { CmdReturn, Command } from '@ein/client';
+import { collectUnknownFlags, parseArgs, reportUnknownFlags } from '@ein/client';
+import type { DocumentCard } from '@documents/api';
+import { FIELD_COLLECT, FIELD_FLAGS, FIELD_SPECS, fieldsOf } from '@documents/flags';
+import { describeDocument, fail, readDocument } from '@documents/store';
+
+const documentSet = async (cmd: Command): CmdReturn => {
+  const unknown: string[] = [];
+  const flags = parseArgs(cmd.args, { string: FIELD_FLAGS, collect: FIELD_COLLECT, unknown: collectUnknownFlags(unknown) });
+  if (await reportUnknownFlags(cmd, unknown)) return 1;
+  try {
+    const document = await readDocument(cmd, flags._[0] === undefined ? undefined : String(flags._[0]));
+    const changed = await describeDocument(cmd, document.path, fieldsOf(flags));
+    if (cmd.json) await cmd.writeJSON(changed satisfies DocumentCard);
+    else await cmd.writeLn(changed.path);
+    return 0;
+  } catch (error) {
+    return await fail(cmd, 'document-set', error);
+  }
+};
+
+documentSet.spec = {
+  name: 'document-set',
+  effect: 'write' as const,
+  description: "Say what a document is: its title, correspondent, type, date, tags, archive serial number, note and its fields' values; one given empty is taken away",
+  args: [{ name: 'document', type: 'path' as const, description: 'the document file, anywhere' }],
+  flags: FIELD_SPECS,
+  examples: [
+    "document-set inbox/scan.pdf --correspondent 'Mälardalens Energi' --type Invoice --date 2025-09-05",
+    'document-set inbox/scan.pdf --asn next --tags home,electricity',
+    'document-set inbox/bill.pdf --field amount=713,00 --field due=2025-09-30',
+  ],
+  returns: 'The document as it is now.',
+};
+
+export default documentSet;

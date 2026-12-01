@@ -1,0 +1,19 @@
+[
+  {
+    "name": "view",
+    "label": "Documents",
+    "description": "A saved view of the documents, such as the bills due this month or the policies that run out soon, each with the fields the view shows.",
+    "icon": "file-text",
+    "color": "blue",
+    "route": "/cards/documents/view",
+    "size": [4, 4],
+    "min": [3, 2],
+    "params": {
+      "type": "object",
+      "required": ["view"],
+      "properties": {
+        "view": { "type": "string", "title": "View", "x-choices": { "command": "document-views", "value": "slug", "label": "name" } }
+      }
+    }
+  }
+]

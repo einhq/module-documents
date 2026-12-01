@@ -1,0 +1,32 @@
+#!ts
+/** document-views — the saved views of the library, the household's and one's own. */
+import type { CmdReturn, Command } from '@ein/client';
+import type { DocumentView } from '@documents/api';
+import { fail } from '@documents/store';
+import { listViews } from '@documents/views';
+
+const documentViews = async (cmd: Command): CmdReturn => {
+  try {
+    const views = await listViews(cmd);
+    if (cmd.json) await cmd.writeJSON(views satisfies DocumentView[]);
+    else {
+      for (const view of views) {
+        const marks = [view.mine ? 'mine' : 'household', ...(view.pinned ? ['pinned'] : [])].join(', ');
+        await cmd.writeLn(`${view.name}  (${marks})  ${view.path}${view.problem ? `  problem: ${view.problem}` : ''}`);
+      }
+    }
+    return 0;
+  } catch (error) {
+    return await fail(cmd, 'document-views', error);
+  }
+};
+
+documentViews.spec = {
+  name: 'document-views',
+  effect: 'read' as const,
+  description: "List the saved views of the library: one's own in ~/.documents/views, and the household's in /archive/documents/views that one's own do not shadow",
+  examples: ['document-views'],
+  returns: "Each view: slug, path, name, mine, filter, sort, columns, pinned (in one's own sidebar), and problem when its file has one.",
+};
+
+export default documentViews;

@@ -1,0 +1,26 @@
+#!ts
+/** correspondents — who documents are from or to, with how many name each. */
+import type { CmdReturn, Command } from '@ein/client';
+import type { DocumentLabel } from '@documents/api';
+import { CORRESPONDENT, fail, listLabels } from '@documents/store';
+
+const correspondents = async (cmd: Command): CmdReturn => {
+  try {
+    const labels = await listLabels(cmd, CORRESPONDENT);
+    if (cmd.json) await cmd.writeJSON(labels satisfies DocumentLabel[]);
+    else for (const label of labels) await cmd.writeLn(`${label.name}  (${label.count})  ${label.path}`);
+    return 0;
+  } catch (error) {
+    return await fail(cmd, 'correspondents', error);
+  }
+};
+
+correspondents.spec = {
+  name: 'correspondents',
+  effect: 'read' as const,
+  description: 'List the correspondents documents are from or to: the files in /archive/documents/correspondents, a name and other names each',
+  examples: ['correspondents'],
+  returns: 'Each correspondent: slug, path, name, aliases and how many documents name it.',
+};
+
+export default correspondents;

@@ -1,0 +1,26 @@
+#!ts
+/** document-types — the kinds of document there are, with how many are of each. */
+import type { CmdReturn, Command } from '@ein/client';
+import type { DocumentLabel } from '@documents/api';
+import { DOCUMENT_TYPE, fail, listLabels } from '@documents/store';
+
+const documentTypes = async (cmd: Command): CmdReturn => {
+  try {
+    const labels = await listLabels(cmd, DOCUMENT_TYPE);
+    if (cmd.json) await cmd.writeJSON(labels satisfies DocumentLabel[]);
+    else for (const label of labels) await cmd.writeLn(`${label.name}  (${label.count})  ${label.path}`);
+    return 0;
+  } catch (error) {
+    return await fail(cmd, 'document-types', error);
+  }
+};
+
+documentTypes.spec = {
+  name: 'document-types',
+  effect: 'read' as const,
+  description: 'List the kinds of document there are: the files in /archive/documents/types, a name and other names each',
+  examples: ['document-types'],
+  returns: 'Each type: slug, path, name, aliases and how many documents name it.',
+};
+
+export default documentTypes;

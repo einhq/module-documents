@@ -1,0 +1,34 @@
+#!ts
+/** document-show — what is known about one document. */
+import type { CmdReturn, Command } from '@ein/client';
+import type { DocumentCard } from '@documents/api';
+import { fail, readDocument } from '@documents/store';
+
+const documentShow = async (cmd: Command): CmdReturn => {
+  try {
+    const document = await readDocument(cmd, cmd.args[0]);
+    if (cmd.json) await cmd.writeJSON(document satisfies DocumentCard);
+    else {
+      await cmd.writeLn(document.title);
+      for (const [label, value] of Object.entries(document)) {
+        if (label !== 'title' && value !== undefined && !(Array.isArray(value) && value.length === 0)) {
+          await cmd.writeLn(`  ${label}: ${Array.isArray(value) ? value.join(', ') : value}`);
+        }
+      }
+    }
+    return 0;
+  } catch (error) {
+    return await fail(cmd, 'document-show', error);
+  }
+};
+
+documentShow.spec = {
+  name: 'document-show',
+  effect: 'read' as const,
+  description: 'Say what is known about a document: its title, correspondent, type, date, tags, archive serial number and note',
+  args: [{ name: 'document', type: 'path' as const, description: 'the document file' }],
+  examples: ['document-show /archive/documents/inbox/scan.pdf'],
+  returns: 'The document: path, name, title, mimetype, inbox, correspondent, documentType, documentDate, tags, asn, note, addedAt.',
+};
+
+export default documentShow;

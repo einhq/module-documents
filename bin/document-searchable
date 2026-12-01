@@ -1,0 +1,40 @@
+#!ts
+/** document-searchable — make scanned documents' searchable PDFs, their text laid over the words. */
+import type { CmdReturn, Command } from '@ein/client';
+import { stepExitCode } from '@ems/client';
+import { resolve } from '@std/path';
+import { fail } from '@documents/store';
+import { makeSearchable, type SearchableOutcome } from '@documents/searchable';
+
+const documentSearchable = async (cmd: Command): CmdReturn => {
+  if (cmd.args.length === 0) return await fail(cmd, 'document-searchable', new Error('missing document'));
+  const made: SearchableOutcome[] = [];
+  let code = 0;
+  for (const arg of cmd.args) {
+    try {
+      made.push(await makeSearchable(cmd, resolve(cmd.cwd, arg)));
+    } catch (error) {
+      await fail(cmd, 'document-searchable', error);
+      code = Math.max(code, stepExitCode(error));
+    }
+  }
+  if (cmd.json) await cmd.writeJSON(made satisfies SearchableOutcome[]);
+  else {
+    for (const each of made) {
+      await cmd.writeLn(each.copy ? `${each.copy}  (${each.read} of ${each.pages} pages read)` : `${each.path}  ${each.skipped ?? 'has its text already'}`);
+    }
+  }
+  return code;
+};
+
+documentSearchable.spec = {
+  name: 'document-searchable',
+  effect: 'write' as const,
+  description:
+    "Make scanned documents' searchable PDFs: a scanned PDF's or a photographed page's text read and laid invisibly over the words, kept beside the original as searchable.pdf",
+  args: [{ name: 'documents', type: 'path' as const, description: 'the documents, PDFs or pictures', variadic: true }],
+  examples: ['document-searchable /archive/documents/inbox/scan.pdf'],
+  returns: 'Each document: its path, copy (the searchable PDF, when one was made), pages, read, turned, and skipped with why when none could be.',
+};
+
+export default documentSearchable;

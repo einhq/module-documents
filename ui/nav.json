@@ -1,0 +1,5 @@
+{
+  "sidebar": [
+    { "id": "documents.list", "section": "browse", "label": "Documents", "icon": "file-text", "to": "/documents", "order": 58, "signedIn": true }
+  ]
+}

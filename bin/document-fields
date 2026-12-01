@@ -1,0 +1,32 @@
+#!ts
+/** document-fields — the fields a document may carry: an amount, a due date, an expiry and the like. */
+import type { CmdReturn, Command } from '@ein/client';
+import type { DocumentFieldDef } from '@documents/api';
+import { fail, listFields } from '@documents/store';
+
+const documentFields = async (cmd: Command): CmdReturn => {
+  try {
+    const fields = await listFields(cmd);
+    if (cmd.json) await cmd.writeJSON(fields satisfies DocumentFieldDef[]);
+    else {
+      for (const field of fields) {
+        const offered = field.types.length ? `  for ${field.types.join(', ')}` : '';
+        await cmd.writeLn(`${field.name}  (${field.slug}, ${field.kind})${offered}${field.problem ? `  problem: ${field.problem}` : ''}`);
+      }
+    }
+    return 0;
+  } catch (error) {
+    return await fail(cmd, 'document-fields', error);
+  }
+};
+
+documentFields.spec = {
+  name: 'document-fields',
+  effect: 'read' as const,
+  description:
+    "List the fields a document may carry: the files in /archive/documents/fields, each a field's name, kind, the types it is offered for and the labels its value stands beside in a text",
+  examples: ['document-fields'],
+  returns: 'Each field: slug, path, name, kind, types, options, currency, find, and problem when its file has one.',
+};
+
+export default documentFields;

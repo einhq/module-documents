@@ -1,0 +1,111 @@
+#!ts
+/**
+ * search-paperwork — find the documents of /archive/documents by their title, file name or note,
+ * by the words their text holds, and by what it is about.
+ *
+ * Discovered by `search` like every other `search-*` on PATH. Its rows are in the `name` channel
+ * (title, file name, note), the `content` channel (the words the text holds) and the `document`
+ * channel (what the text is about). A text that holds the query as words of its own is the document
+ * meant (`confident`), as `search-media` answers for a picture's text. `/archive/documents` is unlisted, so
+ * the library's views leave its scans and photographed receipts out and the archive's document
+ * search passes it by, but the documents themselves are found: it answers `--kinds` with
+ * `unlisted`, so `search` keeps its hits there.
+ */
+import type { CmdReturn, Command } from '@ein/client';
+import type { SearchProviderHit, SearchProviderResponse } from '@ein/api';
+import { type DocumentAttrs, DOCUMENTS_ROOT, isDocumentPath } from '@documents/store';
+import { findWords, rankByText } from '@documents/text-search';
+
+/** Documents looked at per store page. */
+const PAGE = 5000;
+
+/** How well `value` holds `query`: the whole of it, its start, or somewhere in it. */
+const scoreOf = (query: string, value: string | undefined): number => {
+  const folded = value?.toLocaleLowerCase() ?? '';
+  if (!folded.includes(query)) return 0;
+  return folded === query ? 1 : folded.startsWith(query) ? 0.9 : 0.7;
+};
+
+const searchPaperwork = async (cmd: Command): CmdReturn => {
+  if (cmd.args.includes('--kinds')) {
+    await cmd.writeLn(JSON.stringify({ kinds: ['document'], unlisted: true }));
+    return 0;
+  }
+
+  const queryParts: string[] = [];
+  let limit = 10;
+  for (let i = 0; i < cmd.args.length; i++) {
+    if (cmd.args[i] === '-l' || cmd.args[i] === '--limit') limit = parseInt(cmd.args[++i] || '10', 10);
+    else queryParts.push(cmd.args[i]);
+  }
+  const query = queryParts.join(' ').trim();
+  if (!query) {
+    await cmd.writeError('search-paperwork: missing search query\n');
+    return 1;
+  }
+  const folded = query.toLocaleLowerCase();
+
+  const documents: { id: string; path: string; attrs: DocumentAttrs }[] = [];
+  let after: { value: string | null; id: string } | undefined;
+  while (true) {
+    const rows = await cmd.sys.vfs.query(cmd.access, { types: ['file'], within: DOCUMENTS_ROOT, orderBy: { ref: 'name', dir: 'asc' }, after, limit: PAGE }).catch(() => []);
+    for (const row of rows) if (isDocumentPath(row.absPath)) documents.push({ id: row.id, path: row.absPath, attrs: row.node.attrs as DocumentAttrs });
+    if (rows.length < PAGE) break;
+    after = { value: rows[rows.length - 1].sortValue, id: rows[rows.length - 1].id };
+  }
+
+  const hitOf = (document: (typeof documents)[number], channel: 'name' | 'content' | 'document', score: number): SearchProviderHit => ({
+    path: document.path,
+    type: 'file',
+    name: document.attrs.title || document.path.split('/').pop()!,
+    ...(document.attrs.note ? { description: document.attrs.note } : {}),
+    channel,
+    score,
+    id: document.id,
+  });
+  const named = documents
+    .map((document) =>
+      hitOf(document, 'name', Math.max(scoreOf(folded, document.attrs.title), scoreOf(folded, document.path.split('/').pop()), scoreOf(folded, document.attrs.note)))
+    )
+    .filter((hit) => hit.score > 0);
+  let texts = new Map<string, { level: number }>();
+  try {
+    texts = await rankByText(cmd, documents.map((document) => document.id), query, limit);
+  } catch (error) {
+    if (cmd.env.SEARCH_TRACE) await cmd.writeError(`search-paperwork: text not searched: ${error instanceof Error ? error.message : String(error)}\n`);
+  }
+  const said = await findWords(cmd, DOCUMENTS_ROOT, query).catch(() => new Map<string, { score: number; confident: boolean }>());
+  const worded = documents.flatMap((document) => {
+    const words = said.get(document.path);
+    return words ? [{ ...hitOf(document, 'content', words.score), ...(words.confident ? { confident: true } : {}) }] : [];
+  });
+  const meant = documents.flatMap((document) => {
+    const meaning = texts.get(document.id);
+    return meaning === undefined ? [] : [hitOf(document, 'document', meaning.level)];
+  });
+
+  const best = (hits: SearchProviderHit[]) => hits.sort((a, b) => b.score - a.score || a.path.localeCompare(b.path)).slice(0, limit);
+  const results = [...best(named), ...best(worded), ...best(meant)];
+  const truncated = named.length > limit || worded.length > limit || meant.length >= limit;
+
+  if (cmd.json) await cmd.writeJSON({ results, ...(truncated ? { truncated } : {}) } satisfies SearchProviderResponse);
+  else if (results.length === 0) await cmd.writeLn('No matches found.');
+  else for (const hit of results) await cmd.writeLn(`${(hit.score * 100).toFixed(1)}% ${hit.channel.padEnd(8)} ${hit.path}`);
+  return 0;
+};
+
+searchPaperwork.spec = {
+  name: 'search-paperwork',
+  effect: 'read' as const,
+  description: 'Search the documents of /archive/documents by title, file name or note, by the words their text holds, and by what it is about',
+  args: [{ name: 'query', type: 'string' as const, description: 'Search query text' }],
+  flags: [
+    { name: 'kinds', type: 'bool' as const, description: 'print the content kinds this provider can return, and exit' },
+    { name: 'l', type: 'number' as const, description: 'Max results per channel (default 10)' },
+  ],
+  examples: ["search-paperwork 'home insurance renewal'"],
+  returns:
+    'matching documents, one row per channel that found it (name, content, document), best first within each; a text that holds the query as words of its own is confident.',
+};
+
+export default searchPaperwork;

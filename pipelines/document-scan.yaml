@@ -1,0 +1,24 @@
+name: document-scan
+description: Make photos put in the documents inbox a document, each page found, flattened, stood up and evenly lit
+
+# A photo loose in /archive/documents/inbox or in a folder of it, once its metadata is read, so it
+# is read the way it is shown (`angle`, `mirror`). The hold lets the rest of a folder's photos come:
+# the step makes a folder's document only once no photo has come into it for a minute, which the
+# run of the last one to come finds. `scannedInto` passes by a photo made into a document already.
+triggers:
+  - on: media.metadata.extracted
+    wants: text
+    match:
+      nodePath: ['/archive/documents/inbox/*', '/archive/documents/inbox/*/*']
+      mimetype: 'image/*'
+    skipIfAttr: scannedInto
+
+steps:
+  scan:
+    command: document-scan --inbox $NODE_PATH
+    description: Make it, or its folder's photos, a document
+
+options:
+  maxAttempts: 3
+  # Longer than the minute a folder waits after its last photo, so that photo's run finds it settled.
+  debounceMs: 90000

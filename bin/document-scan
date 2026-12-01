@@ -1,0 +1,58 @@
+#!ts
+/** document-scan — make photos of a paper a document: each page found, flattened, stood up and evenly lit, one PDF of them. */
+import type { CmdReturn, Command } from '@ein/client';
+import { collectUnknownFlags, parseArgs, reportUnknownFlags } from '@ein/client';
+import { stepExitCode } from '@ems/client';
+import { basename, dirname, resolve } from '@std/path';
+import type { ScannedDocument } from '@documents/api';
+import { ensureRoot, fail } from '@documents/store';
+import { inboxUnit, scanPictures } from '@documents/scan';
+
+const documentScan = async (cmd: Command): CmdReturn => {
+  const unknown: string[] = [];
+  const flags = parseArgs(cmd.args, { boolean: ['inbox'], string: ['to'], unknown: collectUnknownFlags(unknown) });
+  if (await reportUnknownFlags(cmd, unknown)) return 1;
+  const pictures = flags._.map((arg) => resolve(cmd.cwd, String(arg)));
+  if (pictures.length === 0) return await fail(cmd, 'document-scan', new Error('missing photo'));
+  if (flags.inbox && (pictures.length > 1 || flags.to)) return await fail(cmd, 'document-scan', new Error('--inbox takes one photo, and makes its own name'));
+  let made: ScannedDocument;
+  try {
+    await ensureRoot(cmd);
+    if (flags.inbox) {
+      const unit = await inboxUnit(cmd, pictures[0]);
+      made = 'skipped' in unit ? { pictures, pages: [], skipped: unit.skipped } : await scanPictures(cmd, unit.pictures, unit.target);
+    } else {
+      const first = pictures[0];
+      const target = flags.to ? resolve(cmd.cwd, String(flags.to)) : `${dirname(first)}/${basename(first).replace(/\.[^.]*$/, '')}.pdf`;
+      if (!target.toLowerCase().endsWith('.pdf')) return await fail(cmd, 'document-scan', new Error(`--to names a PDF, got '${flags.to}'`));
+      made = await scanPictures(cmd, pictures, target);
+    }
+  } catch (error) {
+    await fail(cmd, 'document-scan', error);
+    return stepExitCode(error);
+  }
+  if (cmd.json) await cmd.writeJSON(made satisfies ScannedDocument);
+  else if (made.path) await cmd.writeLn(`${made.path}  (${made.pages.length} ${made.pages.length === 1 ? 'page' : 'pages'})`);
+  else await cmd.writeLn(`${pictures.join(' ')}  ${made.skipped}`);
+  return 0;
+};
+
+documentScan.spec = {
+  name: 'document-scan',
+  effect: 'write' as const,
+  description:
+    'Make photos of a paper a document: each page found in its photo, flattened, stood up and evenly lit, one PDF of them in their order, the photos kept until it is filed. With --inbox, as the documents inbox does with a photo put in it: one loose in the inbox becomes a document of its own, and those in a folder of the inbox one together once no photo has come into it for a minute',
+  args: [{ name: 'photos', type: 'path' as const, description: 'the photos, a page each, in order', variadic: true }],
+  flags: [
+    { name: 'to', type: 'string' as const, description: 'the PDF to make; beside the first photo, named after it, by default' },
+    { name: 'inbox', type: 'bool' as const, description: "make the document the inbox makes of this photo: itself alone, or its inbox folder's photos together" },
+  ],
+  examples: [
+    'document-scan /archive/documents/inbox/IMG_4003.HEIC',
+    'cd /archive/documents/inbox && document-scan IMG_4001.HEIC IMG_4002.HEIC --to "Housing association notice.pdf"',
+  ],
+  returns:
+    'The document made (path), the photos it was made of, for each page where it lay in its photo (corners, null when it filled it), the quarter turns and degrees it was turned by, and its size; or skipped, and why nothing was made.',
+};
+
+export default documentScan;

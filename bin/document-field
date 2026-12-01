@@ -1,0 +1,65 @@
+#!ts
+/** document-field — define a field documents may carry, or change one. */
+import type { CmdReturn, Command } from '@ein/client';
+import { collectUnknownFlags, parseArgs, reportUnknownFlags } from '@ein/client';
+import type { DocumentFieldDef } from '@documents/api';
+import { FIELD_KINDS, type FieldKind } from '@documents/fields';
+import { defineField, DocumentError, fail } from '@documents/store';
+
+/** The values of a flag given again for each, or several separated by commas; undefined when none is given. */
+const list = (raw: unknown): string[] | undefined => {
+  const values = raw === undefined ? [] : (Array.isArray(raw) ? raw : [raw]).flatMap((each) => String(each).split(',')).map((each) => each.trim()).filter(Boolean);
+  return values.length ? values : undefined;
+};
+
+const documentField = async (cmd: Command): CmdReturn => {
+  const unknown: string[] = [];
+  const flags = parseArgs(cmd.args, {
+    string: ['kind', 'type', 'option', 'currency', 'find'],
+    collect: ['type', 'option', 'find'],
+    unknown: collectUnknownFlags(unknown),
+  });
+  if (await reportUnknownFlags(cmd, unknown)) return 1;
+  try {
+    const name = flags._.map(String).join(' ').trim();
+    if (!name) throw new DocumentError('missing field name');
+    const kind = flags.kind === undefined ? undefined : String(flags.kind) as FieldKind;
+    if (kind !== undefined && !FIELD_KINDS.includes(kind)) throw new DocumentError(`--kind is one of ${FIELD_KINDS.join(', ')}, not '${kind}'`);
+    const field = await defineField(cmd, {
+      name,
+      ...(kind ? { kind } : {}),
+      ...(list(flags.type) ? { types: list(flags.type) } : {}),
+      ...(list(flags.option) ? { options: list(flags.option) } : {}),
+      ...(flags.currency !== undefined ? { currency: String(flags.currency).trim().toUpperCase() } : {}),
+      ...(list(flags.find) ? { find: (Array.isArray(flags.find) ? flags.find : [flags.find]).map(String).map((each) => each.trim()).filter(Boolean) } : {}),
+    });
+    if (cmd.json) await cmd.writeJSON(field satisfies DocumentFieldDef);
+    else await cmd.writeLn(field.path);
+    return 0;
+  } catch (error) {
+    return await fail(cmd, 'document-field', error);
+  }
+};
+
+documentField.spec = {
+  name: 'document-field',
+  effect: 'write' as const,
+  description:
+    "Define a field documents may carry, or change the one of that name: its kind, the types of document it is offered for, a choice's options, a money field's currency, and the labels its value stands beside in a text, which suggest it. What is not given is kept",
+  args: [{ name: 'name', type: 'string' as const, description: "the field's name, as the form shows it" }],
+  flags: [
+    { name: 'kind', type: 'string' as const, description: `what its values are: ${FIELD_KINDS.join(', ')}; text unless said` },
+    { name: 'type', type: 'string' as const, description: 'a type of document it is offered for, by name or slug, again for each; every document when none' },
+    { name: 'option', type: 'string' as const, description: "a choice's option, again for each, or several separated by commas" },
+    { name: 'currency', type: 'string' as const, description: "a money field's currency when a value names none: SEK, GBP" },
+    { name: 'find', type: 'string' as const, description: 'a label its value stands beside in a text, again for each, the most telling first: Förfallodatum, Due date' },
+  ],
+  examples: [
+    'document-field Paid --kind yesno --type Invoice',
+    "document-field 'Policy number' --kind text --type Policy --find 'Policy number' --find Försäkringsnummer",
+    'document-field Amount --currency SEK',
+  ],
+  returns: 'The field as its file now defines it.',
+};
+
+export default documentField;

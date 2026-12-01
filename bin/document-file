@@ -1,0 +1,33 @@
+#!ts
+/** document-file — file documents into the library, in the folders their correspondent and date make. */
+import type { CmdReturn, Command } from '@ein/client';
+import type { FiledDocument } from '@documents/api';
+import { fail, fileDocument } from '@documents/store';
+import { resolve } from '@std/path';
+
+const documentFile = async (cmd: Command): CmdReturn => {
+  if (cmd.args.length === 0) return await fail(cmd, 'document-file', new Error('missing document'));
+  const filed: FiledDocument[] = [];
+  let failed = 0;
+  for (const arg of cmd.args) {
+    try {
+      filed.push(await fileDocument(cmd, resolve(cmd.cwd, arg)));
+    } catch (error) {
+      failed = await fail(cmd, 'document-file', error);
+    }
+  }
+  if (cmd.json) await cmd.writeJSON(filed satisfies FiledDocument[]);
+  else for (const each of filed) await cmd.writeLn(each.path);
+  return failed;
+};
+
+documentFile.spec = {
+  name: 'document-file',
+  effect: 'write' as const,
+  description: 'File documents into /archive/documents, each in the folder Where documents are filed (CFG_DOCUMENTS_PATH) makes of its date, correspondent and type',
+  args: [{ name: 'documents', type: 'path' as const, description: 'the documents, from the inbox or filed already', variadic: true }],
+  examples: ['document-file /archive/documents/inbox/scan.pdf', 'cd /archive/documents/inbox && document-file *.pdf'],
+  returns: 'Each document filed: from where, and its path now.',
+};
+
+export default documentFile;

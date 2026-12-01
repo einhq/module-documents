@@ -1,0 +1,26 @@
+#!ts
+/** document-tags — the tags documents carry, with how many carry each. */
+import type { CmdReturn, Command } from '@ein/client';
+import type { DocumentTag } from '@documents/api';
+import { fail, listTags } from '@documents/store';
+
+const documentTags = async (cmd: Command): CmdReturn => {
+  try {
+    const tags = await listTags(cmd);
+    if (cmd.json) await cmd.writeJSON(tags satisfies DocumentTag[]);
+    else for (const tag of tags) await cmd.writeLn(`${tag.name}  (${tag.count})`);
+    return 0;
+  } catch (error) {
+    return await fail(cmd, 'document-tags', error);
+  }
+};
+
+documentTags.spec = {
+  name: 'document-tags',
+  effect: 'read' as const,
+  description: 'List the tags the documents in /archive/documents carry, the most used first',
+  examples: ['document-tags'],
+  returns: 'Each tag: name and how many documents carry it.',
+};
+
+export default documentTags;

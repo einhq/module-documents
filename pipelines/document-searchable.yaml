@@ -1,0 +1,34 @@
+name: document-searchable
+description: Make a scanned document's searchable PDF, its text laid over the words
+
+# A PDF or a picture under /archive/documents once its text is read (`textIndexedAt`, which the
+# media pipelines write when it is whole): the update that writes it is the trigger, and
+# `searchableAt` passes every later one by. A PDF with its own text comes back with none to make,
+# and a photo made into a document (`scannedInto`) or a batch scan cut into its documents
+# (`splitInto`) is passed by: the documents get the copies.
+#
+# The shell's jq reads a field path and nothing more, so each attr is asked on its own.
+triggers:
+  - event: updated
+    nodeType: file
+    wants: renditions
+    match:
+      nodePath: '/archive/documents/**'
+      mimetype: ['application/pdf', 'image/*']
+    unless:
+      nodePath: ['/archive/documents/correspondents/**', '/archive/documents/types/**', '**/metadata/**']
+    skipIfAttr: searchableAt
+    filter: |
+      JSON_OUTPUT=1 attrs "$NODE_PATH" | jq -e .textIndexedAt > /dev/null \
+        && ! JSON_OUTPUT=1 attrs "$NODE_PATH" | jq -e .scannedInto > /dev/null \
+        && ! JSON_OUTPUT=1 attrs "$NODE_PATH" | jq -e .splitInto > /dev/null
+
+steps:
+  searchable:
+    command: document-searchable $NODE_PATH
+    description: Make its searchable PDF
+
+options:
+  maxAttempts: 3
+  # The bottom priority, as reading the text is: the copy is for downloading and selecting.
+  priority: 0
