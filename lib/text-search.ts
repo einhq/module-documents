@@ -69,8 +69,8 @@ export const rankByText = async (cmd: Command, files: string[], query: string, l
  * The scores of a text that holds the query as it is written, above every similarity, which is at
  * most 1: as words of their own, or inside a longer word ("4471" in "77204471030").
  */
-export const SAID_WORDS = 1.2;
-export const SAID_INSIDE = 1.1;
+const SAID_WORDS = 1.2;
+const SAID_INSIDE = 1.1;
 
 /** The shortest query looked for as written: a trigram index serves three characters and more. */
 const SAID_MIN_LENGTH = 3;

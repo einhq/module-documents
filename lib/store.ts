@@ -27,14 +27,14 @@ import { findWords, rankByText } from './text-search.ts';
 
 export const DOCUMENTS_ROOT = '/archive/documents';
 export const INBOX = `${DOCUMENTS_ROOT}/inbox`;
-export const CORRESPONDENTS = `${DOCUMENTS_ROOT}/correspondents`;
-export const TYPES = `${DOCUMENTS_ROOT}/types`;
-export const FIELDS = `${DOCUMENTS_ROOT}/fields`;
+const CORRESPONDENTS = `${DOCUMENTS_ROOT}/correspondents`;
+const TYPES = `${DOCUMENTS_ROOT}/types`;
+const FIELDS = `${DOCUMENTS_ROOT}/fields`;
 export const VIEWS = `${DOCUMENTS_ROOT}/views`;
 /** The household's folders of YAML files that describe the documents, and are none. */
 export const HOUSEHOLD_FOLDERS = [CORRESPONDENTS, TYPES, FIELDS, VIEWS];
 /** Where filed documents go under the root unless `CFG_DOCUMENTS_PATH` says otherwise. */
-export const DEFAULT_PATH = '{year}/{correspondent}';
+const DEFAULT_PATH = '{year}/{correspondent}';
 
 /** The processing the root wants: the documents' first pages and PDFs, and their text. */
 const ROOT_PROCESSING = ['renditions', 'text'];
@@ -93,7 +93,7 @@ export const slugOf = (name: string): string =>
   name.toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'unnamed';
 
 /** A date as a document carries it: a day, or a month when only that is known. */
-export const isDocumentDate = (value: string): boolean => {
+const isDocumentDate = (value: string): boolean => {
   const match = /^(\d{4})-(\d{2})(?:-(\d{2}))?$/.exec(value);
   if (!match) return false;
   const [, year, month, day] = match;
@@ -211,13 +211,13 @@ export const listFields = async (cmd: Command): Promise<FieldDef[]> => {
 };
 
 /** The field `given` names, by its slug or name, ignoring case. */
-export const findField = (fields: FieldDef[], given: string): FieldDef | undefined => {
+const findField = (fields: FieldDef[], given: string): FieldDef | undefined => {
   const folded = given.trim().toLocaleLowerCase();
   return fields.find((field) => field.slug === given.trim()) ?? fields.find((field) => field.name.toLocaleLowerCase() === folded || field.slug === fieldSlugOf(given));
 };
 
 /** What `document-field` writes of a field: the parts given, the rest kept as its file has them. */
-export type FieldSpec = Partial<Pick<FieldDef, 'kind' | 'types' | 'options' | 'currency' | 'find'>> & { name: string };
+type FieldSpec = Partial<Pick<FieldDef, 'kind' | 'types' | 'options' | 'currency' | 'find'>> & { name: string };
 
 /** Define the field `spec` names, or change the one by that name or slug; its types are given by name, slug or other name. */
 export const defineField = async (cmd: Command, spec: FieldSpec): Promise<FieldDef> => {
@@ -254,7 +254,7 @@ export const labelSlugIfAny = async (cmd: Command, kind: LabelKind, given: strin
   findLabel(await listLabels(cmd, kind), given.trim())?.slug ?? slugOf(given);
 
 /** The slug of the correspondent or type `given` names; a name none has makes a new one, its file named after the name. */
-export const labelSlug = async (cmd: Command, kind: LabelKind, given: string): Promise<string> => {
+const labelSlug = async (cmd: Command, kind: LabelKind, given: string): Promise<string> => {
   const wanted = given.trim();
   const labels = await listLabels(cmd, kind);
   const found = findLabel(labels, wanted);
@@ -392,7 +392,7 @@ const folderName = (name: string): string => name.replace(/[/\\]/g, '-').replace
  * Where `document` is filed under the root, by `template`: `{year}`, `{month}`, `{correspondent}`
  * and `{type}`, each the document's own; a part whose value it lacks is left out.
  */
-export const filedFolder = (template: string, document: DocumentCard, names: { correspondent?: string; type?: string }): string => {
+const filedFolder = (template: string, document: DocumentCard, names: { correspondent?: string; type?: string }): string => {
   const date = document.documentDate ?? document.addedAt.slice(0, 10);
   const values: Record<string, string | undefined> = {
     year: date.slice(0, 4),

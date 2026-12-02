@@ -20,10 +20,10 @@ import { type Command, shq } from '@ein/client';
 import { type DocumentPageMarks, documentPages, documentSplit, EmsNotServedError } from '@ems/client';
 
 /** What parts a batch scan. */
-export type SeparatorMode = 'barcode' | 'blank' | 'both' | 'off';
-export const SEPARATOR_MODES: SeparatorMode[] = ['barcode', 'blank', 'both', 'off'];
+type SeparatorMode = 'barcode' | 'blank' | 'both' | 'off';
+const SEPARATOR_MODES: SeparatorMode[] = ['barcode', 'blank', 'both', 'off'];
 /** The separator sheet's barcode unless `CFG_DOCUMENTS_SEPARATOR_BARCODE` says otherwise, as Paperless-ngx prints it. */
-export const DEFAULT_SEPARATOR_BARCODE = 'PATCHT';
+const DEFAULT_SEPARATOR_BARCODE = 'PATCHT';
 const TEMP_PREFIX = '.split-';
 const ASN_CODE = /^ASN0*(\d+)$/i;
 

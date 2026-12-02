@@ -11,11 +11,11 @@ import type { Command } from '@ein/client';
 import { documentSearchable, EmsNotServedError } from '@ems/client';
 
 /** The copy's name, a child of the document. */
-export const SEARCHABLE_NAME = 'searchable.pdf';
+const SEARCHABLE_NAME = 'searchable.pdf';
 const TEMP_PREFIX = '.searchable-';
 
 /** Whether a document of this mimetype can have a searchable copy: a PDF or a picture. */
-export const searchableKind = (mimetype: string | undefined): boolean => mimetype === 'application/pdf' || Boolean(mimetype?.startsWith('image/'));
+const searchableKind = (mimetype: string | undefined): boolean => mimetype === 'application/pdf' || Boolean(mimetype?.startsWith('image/'));
 
 export type SearchableOutcome = { path: string; copy?: string; pages: number; read: number; turned: number; skipped?: string };
 

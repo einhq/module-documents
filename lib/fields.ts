@@ -17,13 +17,13 @@
 import type { DocumentFieldDef, FieldValue, MoneyValue, SuggestedFieldValue } from './api.ts';
 import { datesIn } from './dates.ts';
 
-export type { FieldValue, MoneyValue };
+export type { FieldValue };
 export type FieldDef = DocumentFieldDef;
 export type FieldKind = DocumentFieldDef['kind'];
 export const FIELD_KINDS: FieldKind[] = ['text', 'number', 'money', 'date', 'yesno', 'document', 'choice'];
 
 /** A field's value, or why the text given is none. */
-export type ParsedValue = { value: FieldValue } | { problem: string };
+type ParsedValue = { value: FieldValue } | { problem: string };
 
 /** The fields made the first time the fields' folder is: what household paperwork asks most. */
 export const DEFAULT_FIELDS: Record<string, { name: string; kind: FieldKind; find: string[] }> = {
@@ -126,7 +126,7 @@ const NUMBER = '(\\d{1,3}(?:[ \\u00a0\\u202f.,]\\d{3})+|\\d+)(?:[.,](\\d{1,2}))?
 const MONEY = new RegExp(`(?:${CURRENCY}\\s?)?(?<![\\d.,])${NUMBER}(?:\\s?${CURRENCY})?`, 'gi');
 
 /** The amounts written on a line, with their currency where one stands beside them, in order. */
-export const amountsIn = (line: string): MoneyValue[] => {
+const amountsIn = (line: string): MoneyValue[] => {
   const found: MoneyValue[] = [];
   for (const match of line.matchAll(MONEY)) {
     const [, before, whole, cents, after] = match;
@@ -223,7 +223,7 @@ const numeric = (def: FieldDef): boolean => def.kind === 'money' || def.kind ===
  * A number as text that orders as the number does, the stores comparing attrs as text: hundredths,
  * shifted past zero and padded to one width, from minus to plus five thousand billion.
  */
-export const numberKey = (value: number): string => String(Math.round(value * 100) + 5e14).padStart(16, '0');
+const numberKey = (value: number): string => String(Math.round(value * 100) + 5e14).padStart(16, '0');
 
 /** What a document keeps to filter and sort a numeric field by (`fieldKeys`), for its value. */
 export const sortKeyOf = (def: FieldDef, value: FieldValue): string | undefined =>
@@ -246,7 +246,7 @@ export const filterTerm = (def: FieldDef, filter: FieldFilter, today?: string): 
   return { ref, value: sortKeyOf(def, parsed.value) ?? (typeof parsed.value === 'object' ? parsed.value.amount : parsed.value) };
 };
 
-export type SuggestedField = SuggestedFieldValue;
+type SuggestedField = SuggestedFieldValue;
 
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 

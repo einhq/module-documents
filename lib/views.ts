@@ -140,7 +140,7 @@ export const viewOptions = (view: DocumentView, today = new Date().toISOString()
 };
 
 /** What `document-view` keeps: a view's name, filter, sort and columns, and whether it is one's own. */
-export type ViewSpec = Pick<DocumentView, 'name' | 'filter' | 'columns'> & { sort?: DocumentView['sort']; mine: boolean };
+type ViewSpec = Pick<DocumentView, 'name' | 'filter' | 'columns'> & { sort?: DocumentView['sort']; mine: boolean };
 
 /** Keep `spec` as a view, replacing the caller's or the household's of that name; the view as it is now. */
 export const saveView = async (cmd: Command, spec: ViewSpec): Promise<DocumentView> => {

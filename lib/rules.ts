@@ -12,9 +12,9 @@
  */
 
 /** The ways a rule matches a text. */
-export const MATCH_KINDS = ['any', 'all', 'exact', 'regex', 'fuzzy'] as const;
-export type MatchKind = (typeof MATCH_KINDS)[number];
-export type MatchRule = { kind: MatchKind; value: string };
+const MATCH_KINDS = ['any', 'all', 'exact', 'regex', 'fuzzy'] as const;
+type MatchKind = (typeof MATCH_KINDS)[number];
+type MatchRule = { kind: MatchKind; value: string };
 
 /** How alike a stretch of the text must be to a fuzzy rule's phrase, as Paperless's default. */
 const FUZZY_RATIO = 0.9;

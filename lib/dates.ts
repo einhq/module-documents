@@ -13,7 +13,7 @@
  */
 
 /** A date read from a text: the date, YYYY-MM-DD or YYYY-MM, the line it stands on, and how sure the reading is. */
-export type ReadDate = { date: string; line: string; score: number; sure: boolean };
+type ReadDate = { date: string; line: string; score: number; sure: boolean };
 
 const MONTHS: Record<string, number> = {};
 [
@@ -50,7 +50,7 @@ const dayOf = (year: number, month: number, day: number): string | undefined => 
 };
 
 /** A date found on a line: the date, where it stands, and how long its writing is. */
-export type Found = { date: string; at: number; length: number };
+type Found = { date: string; at: number; length: number };
 
 /** Every date written on one line, where it stands, and how long the writing of it is. */
 export const datesIn = (line: string): Found[] => {

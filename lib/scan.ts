@@ -27,7 +27,7 @@ const TEMP_PREFIX = '.scan-';
 type PictureAttrs = { mimetype?: string; angle?: number; mirror?: boolean; scannedInto?: string; scannedFrom?: string[] };
 
 /** Whether a file of this mimetype is a photo that can be made a document. */
-export const isPicture = (mimetype: string | undefined): boolean => Boolean(mimetype?.startsWith('image/'));
+const isPicture = (mimetype: string | undefined): boolean => Boolean(mimetype?.startsWith('image/'));
 
 const stemOf = (name: string): string => name.includes('.') && !name.startsWith('.') ? name.slice(0, name.lastIndexOf('.')) : name;
 
@@ -93,10 +93,10 @@ export const scanPictures = async (cmd: Command, pictures: string[], target: str
 };
 
 /** What the inbox makes of a photo in it: its photos and the document they become, or why nothing is made yet. */
-export type InboxUnit = { pictures: string[]; target: string } | { skipped: string };
+type InboxUnit = { pictures: string[]; target: string } | { skipped: string };
 
 /** A photo of an inbox folder: its name, when it came, and the document it was made into. */
-export type FolderPhoto = { name: string; born: number; scannedInto?: string };
+type FolderPhoto = { name: string; born: number; scannedInto?: string };
 
 /**
  * The document an inbox folder's `photos` become: all of them, in the order of their names, once
