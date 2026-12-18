@@ -22,11 +22,12 @@ import {
   TextInput,
   UnstyledButton,
 } from '@mantine/core';
+import { useSignals } from '@preact/signals-react/runtime';
 import { useDebouncedValue } from '@mantine/hooks';
 import { EmptyState, ListFilterInput, PageBar, PageLoader, TablerIcon } from '@ein/ui/components';
 import { useCommand, useLoadMoreSentinel, usePhone, useUrlParam } from '@ein/ui/hooks';
 import { displayUrl, documentViewUrl, fileUrl, formatDate, shq } from '@ein/ui/lib';
-import { addToQueue, execCommand, notify } from '@ein/ui/signals';
+import { addToQueue, execCommand, mayWrite, notify } from '@ein/ui/signals';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { DocumentCard, DocumentFieldDef, DocumentLabel, DocumentPage, DocumentTag, DocumentView, FiledDocument, SuggestedValue } from '../../lib/api.ts';
 import { formatValue, offeredFor } from '../../lib/fields.ts';
@@ -701,6 +702,7 @@ function DocumentDetail({ document, compact, side }: { document: DocumentCard; c
  * search hit or a link to a file under /archive/documents does.
  */
 export default function DocumentsPage() {
+  useSignals();
   const phone = usePhone();
   const [selected, setSelected] = useUrlParam('document');
   const [viewParam, setView] = useUrlParam('view');
@@ -798,16 +800,18 @@ export default function DocumentsPage() {
         pattern='mixed'
         controls={shown?.inbox && !phone && <Badge variant='light' color='orange'>In the inbox</Badge>}
         actions={{
-          upload: {
-            path: INBOX,
-            name: 'the inbox',
-            onUploaded: () => {
-              setView('inbox');
-              refresh();
-            },
-          },
+          upload: mayWrite.value
+            ? {
+              path: INBOX,
+              name: 'the inbox',
+              onUploaded: () => {
+                setView('inbox');
+                refresh();
+              },
+            }
+            : undefined,
           items: [
-            { label: 'Photos of one document', icon: 'camera', onClick: () => pagesInput.current?.click() },
+            mayWrite.value ? { label: 'Photos of one document', icon: 'camera', onClick: () => pagesInput.current?.click() } : undefined,
             shown && !phone ? { label: 'Close the document', icon: 'x', onClick: () => setSelected('') } : undefined,
           ].filter((item): item is NonNullable<typeof item> => Boolean(item)),
         }}
