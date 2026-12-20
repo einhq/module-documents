@@ -64,5 +64,5 @@ Deno.test('a name is found as words of its own, the first in the text, and a sho
   assertEquals(nameAt('Kestrel Mutual Insurance\nDear Mrs Okafor', ['Kestrel Mutual Insurance']), 0);
   assertEquals(nameAt('Kestrels nest', ['Kestrel']), -1);
   assertEquals(nameAt('ICA kvitto', ['ICA']), -1);
-  assertEquals(nameAt('From Mälardalens Energi AB', ['Mälardalens Energi', 'Mälardalens Energi AB']), 5);
+  assertEquals(nameAt('From Kowhai Energy AB', ['Kowhai Energy', 'Kowhai Energy AB']), 5);
 });

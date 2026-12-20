@@ -91,7 +91,7 @@ documents.spec = {
   ],
   examples: [
     'documents --inbox',
-    'documents --correspondent "Mälardalens Energi" --from 2025',
+    'documents --correspondent "Kowhai Energy" --from 2025',
     'documents electricity bill --type Invoice',
     "documents --field 'due>=today' --field 'due<=today+30' --sort due:asc",
     'documents --view "Due this month"',

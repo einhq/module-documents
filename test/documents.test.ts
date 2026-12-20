@@ -39,28 +39,28 @@ const steps = async (t: Deno.TestContext, connect: Connect) => {
 
     await t.step('a document is described, a new correspondent or type made of a name it is given', async () => {
       const bill = await anna.execJson<DocumentCard>(
-        `document-set ${INBOX}/electricity.pdf --correspondent 'Mälardalens Energi' --type Invoice --date 2025-09-05 --tags home,electricity --note 'paid by autogiro'`,
+        `document-set ${INBOX}/electricity.pdf --correspondent 'Kowhai Energy' --type Invoice --date 2025-09-05 --tags home,electricity --note 'paid by autogiro'`,
       );
       assertEquals([bill.correspondent, bill.documentType, bill.documentDate, bill.tags, bill.note], [
-        'malardalens-energi',
+        'kowhai-energy',
         'invoice',
         '2025-09-05',
         ['home', 'electricity'],
         'paid by autogiro',
       ]);
-      const text = await anna.execString('cat /archive/documents/correspondents/malardalens-energi.yaml');
-      assertEquals(text.trim(), 'name: Mälardalens Energi');
+      const text = await anna.execString('cat /archive/documents/correspondents/kowhai-energy.yaml');
+      assertEquals(text.trim(), 'name: Kowhai Energy');
     });
 
     await t.step('a correspondent is named by its slug, its name in any case, or another name its file gives it', async () => {
-      await anna.execString("echo $'name: Mälardalens Energi\\naliases:\\n  - Mälardalens Energi AB' > /archive/documents/correspondents/malardalens-energi.yaml");
-      for (const given of ['malardalens-energi', 'mälardalens energi', 'Mälardalens Energi AB']) {
-        assertEquals((await anna.execJson<DocumentCard>(`document-set ${INBOX}/insurance.pdf --correspondent '${given}'`)).correspondent, 'malardalens-energi');
+      await anna.execString("echo $'name: Kowhai Energy\\naliases:\\n  - Kowhai Energy AB' > /archive/documents/correspondents/kowhai-energy.yaml");
+      for (const given of ['kowhai-energy', 'kowhai energy', 'Kowhai Energy AB']) {
+        assertEquals((await anna.execJson<DocumentCard>(`document-set ${INBOX}/insurance.pdf --correspondent '${given}'`)).correspondent, 'kowhai-energy');
       }
       await anna.execJson(`document-set ${INBOX}/insurance.pdf --correspondent 'Trygghem Försäkring' --type Policy --date 2025-10`);
       const correspondents = await anna.execJson<DocumentLabel[]>('correspondents');
       assertEquals(correspondents.map((label) => [label.slug, label.name, label.aliases, label.count]), [
-        ['malardalens-energi', 'Mälardalens Energi', ['Mälardalens Energi AB'], 1],
+        ['kowhai-energy', 'Kowhai Energy', ['Kowhai Energy AB'], 1],
         ['trygghem-forsakring', 'Trygghem Försäkring', [], 1],
       ]);
       assertEquals((await anna.execJson<DocumentLabel[]>('document-types')).map((label) => label.name), ['Invoice', 'Policy']);
@@ -86,16 +86,16 @@ const steps = async (t: Deno.TestContext, connect: Connect) => {
 
     await t.step('filing moves a document to the folders its date and correspondent make, and again when they change', async () => {
       const [bill] = await anna.execJson<FiledDocument[]>(`document-file ${INBOX}/electricity.pdf`);
-      assertEquals(bill.path, '/archive/documents/2025/Mälardalens Energi/electricity.pdf');
+      assertEquals(bill.path, '/archive/documents/2025/Kowhai Energy/electricity.pdf');
       // Undated and from nobody yet: filed by the year it was added.
       const [receipt] = await anna.execJson<FiledDocument[]>(`document-file ${INBOX}/receipt.jpg`);
       assertEquals(receipt.path, `/archive/documents/${new Date().getFullYear()}/receipt.jpg`);
       await anna.execString(`echo paper > ${INBOX}/electricity.pdf`);
-      await anna.execJson(`document-set ${INBOX}/electricity.pdf --correspondent malardalens-energi --date 2025-10-06`);
-      assertEquals((await anna.execJson<FiledDocument[]>(`document-file ${INBOX}/electricity.pdf`))[0].path, '/archive/documents/2025/Mälardalens Energi/electricity (2).pdf');
-      await anna.execJson("document-set '/archive/documents/2025/Mälardalens Energi/electricity (2).pdf' --date 2024-12-01");
-      const moved = await anna.execJson<FiledDocument[]>("document-file '/archive/documents/2025/Mälardalens Energi/electricity (2).pdf'");
-      assertEquals(moved[0].path, '/archive/documents/2024/Mälardalens Energi/electricity (2).pdf');
+      await anna.execJson(`document-set ${INBOX}/electricity.pdf --correspondent kowhai-energy --date 2025-10-06`);
+      assertEquals((await anna.execJson<FiledDocument[]>(`document-file ${INBOX}/electricity.pdf`))[0].path, '/archive/documents/2025/Kowhai Energy/electricity (2).pdf');
+      await anna.execJson("document-set '/archive/documents/2025/Kowhai Energy/electricity (2).pdf' --date 2024-12-01");
+      const moved = await anna.execJson<FiledDocument[]>("document-file '/archive/documents/2025/Kowhai Energy/electricity (2).pdf'");
+      assertEquals(moved[0].path, '/archive/documents/2024/Kowhai Energy/electricity (2).pdf');
       assertEquals((await anna.execJson<DocumentPage>('documents --inbox')).documents.map((document) => document.name).sort(), ['insurance.pdf', 'payslip.pdf']);
     });
 
@@ -110,7 +110,7 @@ const steps = async (t: Deno.TestContext, connect: Connect) => {
       const all = await anna.execJson<DocumentPage>('documents');
       assertEquals(all.documents.map((document) => document.documentDate), ['2025-10', '2025-09-05', '2024-12-01', undefined]);
       assert(all.documents.every((document) => !document.inbox));
-      assertEquals(titles(await anna.execJson<DocumentPage>("documents --correspondent 'Mälardalens Energi AB'")), ['electricity', 'electricity (2)']);
+      assertEquals(titles(await anna.execJson<DocumentPage>("documents --correspondent 'Kowhai Energy AB'")), ['electricity', 'electricity (2)']);
       assertEquals(titles(await anna.execJson<DocumentPage>('documents --type policy')), ['insurance']);
       assertEquals(titles(await anna.execJson<DocumentPage>('documents --tag electricity')), ['electricity']);
       assertEquals(titles(await anna.execJson<DocumentPage>('documents --from 2025-01 --to 2025-09')), ['electricity']);
@@ -132,7 +132,7 @@ const steps = async (t: Deno.TestContext, connect: Connect) => {
 
     await t.step('words find a document by what its text holds as written, as words of their own or inside one', async () => {
       // The vector the media pipeline makes of a document's text, with the words it was made from.
-      const bill = '/archive/documents/2025/Mälardalens Energi/electricity.pdf';
+      const bill = '/archive/documents/2025/Kowhai Energy/electricity.pdf';
       await admin.execString(
         `mkdir -p '${bill}/metadata' && mknode -t text '${bill}/metadata/content' && ` +
           `mknode -t embedding '${bill}/metadata/content/text_bgem3' --as embeddingType=text_bgem3 --an capacity=3 ` +
@@ -150,7 +150,7 @@ const steps = async (t: Deno.TestContext, connect: Connect) => {
 
     await t.step("a new document's correspondent, type and date are suggested by names, rules, the filed documents like it and its text", async () => {
       // The filed bill's text vector, and a new one whose text is near it; the vectors as the media pipeline writes them.
-      const bill = '/archive/documents/2025/Mälardalens Energi/electricity.pdf';
+      const bill = '/archive/documents/2025/Kowhai Energy/electricity.pdf';
       const vector = (path: string, values: number[], make = true) =>
         admin.execString(`${make ? `mknode -t embedding '${path}' --as embeddingType=text_bgem3 --an capacity=3 && ` : ''}printf '${JSON.stringify(values)}' > '${path}'`);
       await vector(`${bill}/metadata/content/text_bgem3`, [1, 0, 0], false);
@@ -166,7 +166,7 @@ const steps = async (t: Deno.TestContext, connect: Connect) => {
       const [first, second] = await anna.execJson<SuggestedDocument[]>(`document-suggest ${alike} ${named}`);
       const brief = (s?: SuggestedValue) => s && [s.value, s.by, s.sure];
       assertEquals([brief(first.suggested?.correspondent), brief(first.suggested?.documentType), brief(first.suggested?.documentDate)], [
-        ['malardalens-energi', 'similar', true],
+        ['kowhai-energy', 'similar', true],
         ['invoice', 'similar', true],
         ['2025-10-06', 'text', true],
       ]);
@@ -179,7 +179,7 @@ const steps = async (t: Deno.TestContext, connect: Connect) => {
       // Kept, they ride on the document's card; with the setting at apply, the sure ones are its own.
       await anna.execJson(`document-suggest --keep ${alike}`);
       const kept = await anna.execJson<DocumentCard>(`document-show ${alike}`);
-      assertEquals([kept.suggested?.correspondent?.value, kept.correspondent], ['malardalens-energi', undefined]);
+      assertEquals([kept.suggested?.correspondent?.value, kept.correspondent], ['kowhai-energy', undefined]);
       await anna.execJson(`export CFG_DOCUMENTS_SUGGESTIONS=apply && document-suggest --keep ${named}`);
       const applied = await anna.execJson<DocumentCard>(`document-show ${named}`);
       assertEquals([applied.correspondent, applied.documentType, applied.documentDate], ['trygghem-forsakring', 'policy', '2025-10-20']);
@@ -190,7 +190,7 @@ const steps = async (t: Deno.TestContext, connect: Connect) => {
       const found = await anna.execJson<SearchProviderResponse>('search-paperwork renews');
       assertEquals(found.results.map((hit) => [hit.path, hit.channel]), [['/archive/documents/Policy/2025-10/insurance.pdf', 'name']]);
       const searched = await anna.execJson<{ results: { path: string }[] }>('search autogiro');
-      assertEquals(searched.results.map((hit) => hit.path), ['/archive/documents/2025/Mälardalens Energi/electricity.pdf']);
+      assertEquals(searched.results.map((hit) => hit.path), ['/archive/documents/2025/Kowhai Energy/electricity.pdf']);
     });
 
     await t.step('a document another may not change is not described, and one outside the root is described but not filed', async () => {

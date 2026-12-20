@@ -28,7 +28,7 @@ documentSet.spec = {
   args: [{ name: 'document', type: 'path' as const, description: 'the document file, anywhere' }],
   flags: FIELD_SPECS,
   examples: [
-    "document-set inbox/scan.pdf --correspondent 'Mälardalens Energi' --type Invoice --date 2025-09-05",
+    "document-set inbox/scan.pdf --correspondent 'Kowhai Energy' --type Invoice --date 2025-09-05",
     'document-set inbox/scan.pdf --asn next --tags home,electricity',
     'document-set inbox/bill.pdf --field amount=713,00 --field due=2025-09-30',
   ],
