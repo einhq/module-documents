@@ -46,6 +46,7 @@ const LABEL_MODE = 0o664;
 /** The attrs a document carries. */
 export type DocumentAttrs = {
   mimetype?: string;
+  sha256?: string;
   width?: number;
   height?: number;
   title?: string;
@@ -64,6 +65,10 @@ export type DocumentAttrs = {
   /** The batch scan it was cut from, and for a batch scan the documents cut from it (`split.ts`). */
   splitFrom?: string;
   splitInto?: string[];
+  /** How many pages it has, once its text is read. */
+  pages?: number;
+  /** When its pages were changed, by hand (`pages.ts`). */
+  pagesEditedAt?: string;
   /** Its fields' values, by the field's slug, and the numeric ones' keys that order them (`fields.ts`). */
   fields?: Record<string, FieldValue>;
   fieldKeys?: Record<string, string>;
@@ -276,6 +281,7 @@ const cardOf = (path: string, attrs: DocumentAttrs, birth: number): DocumentCard
     title: titleOf(name, attrs),
     ...(attrs.mimetype ? { mimetype: attrs.mimetype } : {}),
     ...(attrs.width && attrs.height ? { width: attrs.width, height: attrs.height } : {}),
+    ...(attrs.sha256 ? { version: attrs.sha256.slice(0, 12) } : {}),
     inbox: path.startsWith(`${INBOX}/`),
     ...(attrs.correspondent ? { correspondent: attrs.correspondent } : {}),
     ...(attrs.documentType ? { documentType: attrs.documentType } : {}),

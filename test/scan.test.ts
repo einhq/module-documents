@@ -76,6 +76,25 @@ Deno.test({ name: 'photos made documents', sanitizeResources: false, sanitizeOps
       assertEquals((await scan(`--inbox "${INBOX}/Photos/Page 2.jpg"`)).skipped, 'photos are still coming into its folder');
     });
 
+    await t.step('photos that came together, each with a run at once, make one document', async () => {
+      const folder = `${INBOX}/Notice`;
+      const names = ['Page 1.jpg', 'Page 2.jpg'];
+      await admin.execString(`mkdir ${folder}`);
+      const settled = { timestamp: Date.now() - 2 * SETTLE_MS, uid: ADMIN_ACCESS.uid };
+      for (const name of names) await vfs.create(ADMIN_ACCESS, 'file', folder, name, { props: { birthtime: settled }, attrs: { name, mimetype: 'image/jpeg', size: 1 } });
+      const other = await testCtx.server.createShellClient();
+      try {
+        const runs = await Promise.all(names.map((name, index) => {
+          const shell = index ? other : admin;
+          return shell.execJson<ScannedDocument>(`CFG_EMS_URL=${stub.url} document-scan --inbox "${folder}/${name}"`);
+        }));
+        assertEquals(runs.map((run) => run.path ?? run.skipped).sort(), [`${INBOX}/Notice.pdf`, 'its folder is made into a document']);
+        assertEquals((await inbox()).filter((name) => name.startsWith('Notice')), ['Notice.pdf']);
+      } finally {
+        other.close();
+      }
+    });
+
     await t.step('photos named together make one document of them in their order, and a later one makes it again', async () => {
       const first = await scan(`"${INBOX}/Photos/Page 1.jpg" --to ${INBOX}/Photos.pdf`);
       assertEquals(first.path, `${INBOX}/Photos.pdf`);

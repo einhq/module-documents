@@ -14,6 +14,8 @@ export type DocumentCard = {
   /** A picture's size in pixels, as its metadata says, which decides the renditions it has. */
   width?: number;
   height?: number;
+  /** Changes when its bytes do: for the addresses of what is made of it, which stay the same when its pages are changed. */
+  version?: string;
   /** Waiting in the inbox, not filed yet. */
   inbox: boolean;
   /** The correspondent's slug, the name of its file in `correspondents/` without `.yaml`. */
@@ -158,11 +160,31 @@ export type SplitDocument = {
   parts: { path: string; pages: number[]; asn?: number }[];
   /** The archive serial number a sticker gave the PDF itself, when it holds one document. */
   asn?: number;
+  /** The PDF's entry in the caller's trash, when it was cut outside the inbox and is not kept. */
+  trashed?: string;
   /** Why no part was cut: one document, the media service, an archive serial number taken. */
   skipped?: string;
   /** What went wrong with an archive serial number a sticker gave. */
   problems?: string[];
 };
+
+/**
+ * A PDF's pages drawn small on one picture: page `i`, from 0, is at the top left of the tile in column
+ * `i % columns` and row `i / columns` rounded down, in the size `pages` gives it. The first 500 are drawn.
+ */
+export type PageSheet = { path: string; columns: number; tile: { width: number; height: number }; pages: { width: number; height: number }[] };
+
+/** What `document-pages` says of a PDF: how many pages it has, and their pictures; or, after a change, the new PDF and where the old one is. */
+export type DocumentPages = {
+  path: string;
+  count: number;
+  sheet?: PageSheet;
+  /** The PDF as it was before the change: its entry in the caller's trash. */
+  trashed?: string;
+};
+
+/** What `document-merge` made: the PDF, its page count, the documents in it, and their entry in the caller's trash. */
+export type MergedDocument = { path: string; count: number; from: string[]; trashed: string };
 
 /** What `document-file` did with a document. */
 export type FiledDocument = { from: string; path: string };

@@ -4,7 +4,7 @@
  * for a household, one defined, values set and taken away, the library filtered and sorted by
  * them, a document's suggested fields, and views saved, shown, shadowed, pinned and removed.
  */
-import { assert, assertEquals } from '@std/assert';
+import { assert, assertEquals, assertStringIncludes } from '@std/assert';
 import { createTestContext } from '@ein/testing';
 import type { DocumentCard, DocumentFieldDef, DocumentPage, DocumentView, SuggestedDocument } from '@documents/api';
 import { DEFAULT_FIELDS, fieldOf, parseFilter, parseValue, relativeDate, suggestField } from '@documents/fields';
@@ -116,6 +116,15 @@ Deno.test({ name: 'fields and views', sanitizeResources: false, sanitizeOps: fal
           amount: { amount: 888, currency: 'SEK' },
           due: '2025-11-30',
         });
+        // Said as a person reads it, and by `document-show` once the pipeline has kept it.
+        const lines = await anna.execString(`unset JSON_OUTPUT; document-suggest --keep ${bill}`);
+        assertStringIncludes(lines, 'amount: 888.00 SEK  (text: ');
+        assertStringIncludes(lines, 'due: 2025-11-30  (text: ');
+        await anna.execString(`document-set ${bill} --field 'amount=888,00 kr'`);
+        const shown = await anna.execString(`unset JSON_OUTPUT; document-show ${bill}`);
+        assertStringIncludes(shown, '\n  amount: 888.00 SEK\n');
+        assertStringIncludes(shown, '\n    due: 2025-11-30  (text: ');
+        assertEquals(shown.includes('[object Object]'), false);
       });
 
       await t.step("views are saved, the household's and one's own, and list the library as they say", async () => {

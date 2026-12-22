@@ -1,11 +1,11 @@
 {
   "name": "documents",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Household documents: an inbox for what was just scanned, uploaded or downloaded, and a library of letters, invoices, receipts, policies and the like, each with who sent it, what kind it is, its own date, tags, an archive serial number, a note and fields of its own such as an amount or a due date, filed into folders named after them, found by what their text is about, and kept in saved views for the sidebar and the dashboard",
   "license": "MIT",
   "coreApi": "^0.16.6",
   "dependencies": {
-    "ems": "^0.15.0",
+    "ems": "^0.15.2",
     "media": "^0.5.0"
   },
   "exports": {
@@ -16,6 +16,7 @@
     "@documents/dates": "./lib/dates.ts",
     "@documents/fields": "./lib/fields.ts",
     "@documents/flags": "./lib/flags.ts",
+    "@documents/pages": "./lib/pages.ts",
     "@documents/rules": "./lib/rules.ts",
     "@documents/scan": "./lib/scan.ts",
     "@documents/searchable": "./lib/searchable.ts",

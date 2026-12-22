@@ -16,6 +16,7 @@
 import { basename, dirname } from '@std/path';
 import { type Command, shq } from '@ein/client';
 import { documentScan, EmsNotServedError } from '@ems/client';
+import { giveAccess, MAKERS_ALONE } from './access.ts';
 import type { ScannedDocument, ScannedPage } from './api.ts';
 
 /** The inbox; `store.ts` names it too, and imports this file. */
@@ -45,13 +46,14 @@ const freeName = async (cmd: Command, dir: string, name: string): Promise<string
   return free;
 };
 
-/** What is said about a document, which its next making from more photos keeps. */
-const DESCRIBED = ['title', 'correspondent', 'documentType', 'documentDate', 'tags', 'asn', 'note'];
+/** What is said about a document, which the next making of it, from more photos or of its own pages, keeps. */
+export const DESCRIBED = ['title', 'correspondent', 'documentType', 'documentDate', 'tags', 'asn', 'note', 'fields', 'fieldKeys'];
 
 /**
  * One PDF of the photos `pictures`, a page each in their order, written to `target` (a name taken
- * by another file gets a number). The document made of some of them before, while it is still where
- * it was made, is replaced, its name and what was said about it kept. Each photo is stamped with the
+ * by another file gets a number), read by those who read all the photos. The document made of some of
+ * them before, while it is still where it was made and its pages are as they were made, is replaced,
+ * its name, its access and what was said about it kept. Each photo is stamped with the
  * document, and the document with its photos.
  */
 export const scanPictures = async (cmd: Command, pictures: string[], target: string): Promise<ScannedDocument> => {
@@ -61,10 +63,11 @@ export const scanPictures = async (cmd: Command, pictures: string[], target: str
   const dir = dirname(target);
   // The document these photos were made into before, if it is still where it was made.
   const madeInto = nodes.map((node) => node.attrs.scannedInto).find((path): path is string => typeof path === 'string' && dirname(path) === dir);
-  const before = madeInto ? await cmd.sys.vfs.get<Record<string, unknown>>(cmd.access, madeInto).catch(() => undefined) : undefined;
+  const made = madeInto ? await cmd.sys.vfs.get<Record<string, unknown>>(cmd.access, madeInto).catch(() => undefined) : undefined;
+  const before = made?.attrs.pagesEditedAt ? undefined : made;
   const tempName = `${TEMP_PREFIX}${crypto.randomUUID()}.pdf`;
   const temp = `${dir}/${tempName}`;
-  await cmd.sys.vfs.create(cmd.access, 'file', dir, tempName, { attrs: { name: tempName, mimetype: 'application/pdf', size: 0 } });
+  await cmd.sys.vfs.create(cmd.access, 'file', dir, tempName, { props: MAKERS_ALONE, attrs: { name: tempName, mimetype: 'application/pdf', size: 0 } });
   try {
     let pages: ScannedPage[];
     try {
@@ -80,6 +83,7 @@ export const scanPictures = async (cmd: Command, pictures: string[], target: str
     const stat = await cmd.sys.vfs.statX(cmd.access, temp) as { size?: number; sha256?: string };
     if (!(Number(stat.size) > 0)) throw new Error('document.scan wrote no bytes');
     const kept = before ? Object.fromEntries(DESCRIBED.filter((key) => before.attrs[key] !== undefined).map((key) => [key, before.attrs[key]])) : {};
+    await giveAccess(cmd, temp, before ? [before] : nodes);
     if (before) await cmd.sys.vfs.unlink(cmd.access, madeInto!, dir, { recursive: true });
     const name = before ? basename(madeInto!) : await freeName(cmd, dir, basename(target));
     await cmd.sys.vfs.update(cmd.access, temp, { attrs: { ...kept, name, size: stat.size, sha256: stat.sha256, mimetype: 'application/pdf', scannedFrom: pictures } });
@@ -89,6 +93,29 @@ export const scanPictures = async (cmd: Command, pictures: string[], target: str
     return { path, pictures, pages };
   } finally {
     if (await cmd.sys.vfs.exists(cmd.access, temp).catch(() => false)) await cmd.sys.vfs.unlink(cmd.access, temp, dir, { recursive: true }).catch(() => false);
+  }
+};
+
+/** The latest making in each folder photos lie in, while one is under way: the next waits for it. */
+const making = new Map<string, Promise<unknown>>();
+
+/**
+ * Make the document the inbox makes of the photo at `path` (`inboxUnit`), one at a time in each
+ * folder: photos that came together have a run each at once, and the second finds the document
+ * the first made. A `#!ts` command runs in EiN's one process, so the wait holds for all of them.
+ */
+export const scanInbox = async (cmd: Command, path: string): Promise<ScannedDocument> => {
+  const folder = dirname(path);
+  const make = async (): Promise<ScannedDocument> => {
+    const unit = await inboxUnit(cmd, path);
+    return 'skipped' in unit ? { pictures: [path], pages: [], skipped: unit.skipped } : await scanPictures(cmd, unit.pictures, unit.target);
+  };
+  const run = (making.get(folder) ?? Promise.resolve()).then(make, make);
+  making.set(folder, run);
+  try {
+    return await run;
+  } finally {
+    if (making.get(folder) === run) making.delete(folder);
   }
 };
 
@@ -115,7 +142,7 @@ export const folderUnit = (folder: string, photos: FolderPhoto[], now: number): 
  * inbox, its folder's photos together when it is in one of the inbox's folders (`folderUnit`).
  * Nothing when it is made into one already, or lies anywhere else.
  */
-export const inboxUnit = async (cmd: Command, path: string): Promise<InboxUnit> => {
+const inboxUnit = async (cmd: Command, path: string): Promise<InboxUnit> => {
   const node = await cmd.sys.vfs.get<PictureAttrs>(cmd.access, path);
   if (node.type !== 'file' || !isPicture(node.attrs.mimetype)) return { skipped: 'not a photo' };
   const folder = dirname(path);

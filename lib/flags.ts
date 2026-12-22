@@ -1,4 +1,4 @@
-/** The flags `document-set` takes: a document's fields as a command line gives them. */
+/** The flags the documents commands take: a document's fields, and its pages, as a command line gives them. */
 import { DocumentError, type DocumentFields } from './store.ts';
 
 /** The string flags, for `parseArgs`; `field` is given again for each field. */
@@ -55,3 +55,18 @@ export const FIELD_SPECS = [
     description: "a field's value, as <field>=<value> by its name or slug, again for each field: amount=1250.00, due=2026-12-31; <field>= takes it away",
   },
 ];
+
+/** The numbers `value` lists, separated by commas, as `flag` takes them: `3,5`. */
+export const numbersOf = (flag: string, value: string): number[] => {
+  const numbers = value.split(',').map((n) => n.trim()).filter(Boolean).map(Number);
+  if (numbers.length === 0 || numbers.some((n) => !Number.isInteger(n))) throw new DocumentError(`${flag} is page numbers separated by commas, got '${value}'`);
+  return numbers;
+};
+
+/** The turns `value` lists, as `--rotate` takes them: `2:90,3:180`, or `180` for every page. */
+export const rotationsOf = (value: string): { page?: number; degrees: number }[] =>
+  value.split(',').map((each) => {
+    const match = /^(?:(\d+):)?(-?\d+)$/.exec(each.trim());
+    if (!match) throw new DocumentError(`--rotate is <page>:<degrees>, or degrees for every page, got '${each.trim()}'`);
+    return { ...(match[1] ? { page: Number(match[1]) } : {}), degrees: Number(match[2]) };
+  });

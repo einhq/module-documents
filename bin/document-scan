@@ -6,7 +6,7 @@ import { stepExitCode } from '@ems/client';
 import { basename, dirname, resolve } from '@std/path';
 import type { ScannedDocument } from '@documents/api';
 import { ensureRoot, fail } from '@documents/store';
-import { inboxUnit, scanPictures } from '@documents/scan';
+import { scanInbox, scanPictures } from '@documents/scan';
 
 const documentScan = async (cmd: Command): CmdReturn => {
   const unknown: string[] = [];
@@ -19,8 +19,7 @@ const documentScan = async (cmd: Command): CmdReturn => {
   try {
     await ensureRoot(cmd);
     if (flags.inbox) {
-      const unit = await inboxUnit(cmd, pictures[0]);
-      made = 'skipped' in unit ? { pictures, pages: [], skipped: unit.skipped } : await scanPictures(cmd, unit.pictures, unit.target);
+      made = await scanInbox(cmd, pictures[0]);
     } else {
       const first = pictures[0];
       const target = flags.to ? resolve(cmd.cwd, String(flags.to)) : `${dirname(first)}/${basename(first).replace(/\.[^.]*$/, '')}.pdf`;

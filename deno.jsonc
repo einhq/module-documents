@@ -9,6 +9,7 @@
     "@documents/dates": "./lib/dates.ts",
     "@documents/fields": "./lib/fields.ts",
     "@documents/flags": "./lib/flags.ts",
+    "@documents/pages": "./lib/pages.ts",
     "@documents/rules": "./lib/rules.ts",
     "@documents/scan": "./lib/scan.ts",
     "@documents/searchable": "./lib/searchable.ts",

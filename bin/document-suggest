@@ -5,7 +5,7 @@ import { collectUnknownFlags, parseArgs, reportUnknownFlags } from '@ein/client'
 import { resolve } from '@std/path';
 import type { SuggestedDocument } from '@documents/api';
 import { ensureRoot, fail } from '@documents/store';
-import { keepSuggestions, suggestFor } from '@documents/suggest';
+import { keepSuggestions, suggestFor, suggestionLines } from '@documents/suggest';
 
 const documentSuggest = async (cmd: Command): CmdReturn => {
   const unknown: string[] = [];
@@ -34,11 +34,7 @@ const documentSuggest = async (cmd: Command): CmdReturn => {
   else {
     for (const { path, suggested } of answers) {
       await cmd.writeLn(path);
-      for (const [field, value] of Object.entries(suggested ?? {})) {
-        if (field === 'at') continue;
-        const { value: what, by, score, sure, because } = value as { value: string; by: string; score: number; sure: boolean; because?: string };
-        await cmd.writeLn(`  ${field}: ${what}  (${by}${sure ? ', sure' : ''}, ${score.toFixed(2)}${because ? `: ${because}` : ''})`);
-      }
+      for (const line of suggestionLines(suggested)) await cmd.writeLn(`  ${line}`);
     }
   }
   return failed;

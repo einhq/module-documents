@@ -1,0 +1,43 @@
+#!ts
+/** document-merge — make one document of several, their pages one after another. */
+import type { CmdReturn, Command } from '@ein/client';
+import { collectUnknownFlags, parseArgs, reportUnknownFlags } from '@ein/client';
+import { stepExitCode } from '@ems/client';
+import { resolve } from '@std/path';
+import type { MergedDocument } from '@documents/api';
+import { DocumentError, ensureRoot, fail } from '@documents/store';
+import { mergeDocuments } from '@documents/pages';
+
+const documentMerge = async (cmd: Command): CmdReturn => {
+  const unknown: string[] = [];
+  const flags = parseArgs(cmd.args, { string: ['output'], alias: { o: 'output' }, unknown: collectUnknownFlags(unknown) });
+  if (await reportUnknownFlags(cmd, unknown)) return 1;
+  const paths = flags._.map((arg) => resolve(cmd.cwd, String(arg)));
+  let merged: MergedDocument;
+  try {
+    await ensureRoot(cmd);
+    merged = await mergeDocuments(cmd, paths, flags.output ? resolve(cmd.cwd, String(flags.output)) : paths[0]);
+  } catch (error) {
+    await fail(cmd, 'document-merge', error);
+    return error instanceof DocumentError ? 1 : stepExitCode(error);
+  }
+  if (cmd.json) await cmd.writeJSON(merged satisfies MergedDocument);
+  else {
+    await cmd.writeLn(`${merged.path}  (${merged.count} pages)`);
+    await cmd.writeLn(`the documents as they were: trash restore ${merged.trashed}`);
+  }
+  return 0;
+};
+
+documentMerge.spec = {
+  name: 'document-merge',
+  effect: 'write' as const,
+  description:
+    'Merge PDF documents into one, their pages one after another in the order given. It is described as the first of them is, and by the others where that says nothing, with the tags of all; only who may read every one of them may read it. Its text is read again, and the documents merged go to the trash together',
+  args: [{ name: 'documents', type: 'path' as const, description: 'the documents, PDFs, in order', variadic: true }],
+  flags: [{ name: 'output', alias: 'o', type: 'string' as const, description: "the PDF to make; the first document's name by default" }],
+  examples: ['document-merge contract-1.pdf contract-2.pdf -o contract.pdf', 'cd /archive/documents/inbox && document-merge "scan (1 of 3).pdf" "scan (2 of 3).pdf"'],
+  returns: 'The document made (path), its page count, the documents merged (from), and trashed, their entry in the trash.',
+};
+
+export default documentMerge;

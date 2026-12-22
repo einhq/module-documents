@@ -159,6 +159,18 @@ export const suggestFor = async (cmd: Command, path: string, today = new Date().
   };
 };
 
+/** What is suggested as a person reads it, a line each: the value, and where it came from. */
+export const suggestionLines = (suggested: DocumentSuggestions | undefined): string[] => {
+  if (!suggested) return [];
+  const { at: _, fields, ...labels } = suggested;
+  return [
+    ...Object.entries(labels).map(([name, { value, by, score, sure, because }]) =>
+      `${name}: ${value}  (${by}${sure ? ', sure' : ''}, ${score.toFixed(2)}${because ? `: ${because}` : ''})`
+    ),
+    ...Object.entries(fields ?? {}).map(([slug, { value, line }]) => `${slug}: ${formatValue(value)}  (text: ${line})`),
+  ];
+};
+
 /**
  * Keep `suggested` on the document at `path`, stamped `suggestedAt`, which the pipeline that
  * suggests passes a file by. With `CFG_DOCUMENTS_SUGGESTIONS` at `apply`, the sure ones are also set

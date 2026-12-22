@@ -2,7 +2,9 @@
 /** document-show — what is known about one document. */
 import type { CmdReturn, Command } from '@ein/client';
 import type { DocumentCard } from '@documents/api';
+import { formatValue } from '@documents/fields';
 import { fail, readDocument } from '@documents/store';
+import { suggestionLines } from '@documents/suggest';
 
 const documentShow = async (cmd: Command): CmdReturn => {
   try {
@@ -11,10 +13,14 @@ const documentShow = async (cmd: Command): CmdReturn => {
     else {
       await cmd.writeLn(document.title);
       for (const [label, value] of Object.entries(document)) {
-        if (label !== 'title' && value !== undefined && !(Array.isArray(value) && value.length === 0)) {
+        if (!['title', 'fields', 'suggested'].includes(label) && value !== undefined && !(Array.isArray(value) && value.length === 0)) {
           await cmd.writeLn(`  ${label}: ${Array.isArray(value) ? value.join(', ') : value}`);
         }
       }
+      for (const [slug, value] of Object.entries(document.fields ?? {})) await cmd.writeLn(`  ${slug}: ${formatValue(value)}`);
+      const suggested = suggestionLines(document.suggested);
+      if (suggested.length) await cmd.writeLn('  suggested:');
+      for (const line of suggested) await cmd.writeLn(`    ${line}`);
     }
     return 0;
   } catch (error) {

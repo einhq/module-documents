@@ -26,11 +26,12 @@ import { useSignals } from '@preact/signals-react/runtime';
 import { useDebouncedValue } from '@mantine/hooks';
 import { EmptyState, ListFilterInput, PageBar, PageLoader, TablerIcon } from '@ein/ui/components';
 import { useCommand, useLoadMoreSentinel, usePhone, useUrlParam } from '@ein/ui/hooks';
-import { displayUrl, documentViewUrl, fileUrl, formatDate, shq } from '@ein/ui/lib';
+import { bumpDerivativeVersion, displayUrl, documentViewUrl, fileUrl, formatDate, shq, versionedUrl } from '@ein/ui/lib';
 import { addToQueue, execCommand, mayWrite, notify } from '@ein/ui/signals';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { DocumentCard, DocumentFieldDef, DocumentLabel, DocumentPage, DocumentTag, DocumentView, FiledDocument, SuggestedValue } from '../../lib/api.ts';
 import { formatValue, offeredFor } from '../../lib/fields.ts';
+import { PageStrip } from '../components/PageStrip.tsx';
 
 /** The page fills the window under the header, its own bar on top. */
 export const handle = { fullBleed: true, title: 'Documents', pattern: 'mixed' };
@@ -388,8 +389,9 @@ function DocumentView({ document, compact }: { document: DocumentCard; compact: 
     if (url) {
       // The original and its searchable copy are there; a converted PDF exists only once the media pipeline made it.
       const there = url === fileUrl(document.path) || (document.searchable !== undefined && url === fileUrl(document.searchable));
-      if (there) setPdf(url);
-      else void fetch(url, { method: 'HEAD', signal: controller.signal }).then((response) => setPdf(response.ok ? url : null), () => {});
+      const shown = versionedUrl(url, document);
+      if (there) setPdf(shown);
+      else void fetch(shown, { method: 'HEAD', signal: controller.signal }).then((response) => setPdf(response.ok ? shown : null), () => {});
     } else {
       setPdf(null);
       if (mimetype.startsWith('text/')) {
@@ -399,11 +401,11 @@ function DocumentView({ document, compact }: { document: DocumentCard; compact: 
       }
     }
     return () => controller.abort();
-  }, [document.path, document.searchable, mimetype]);
+  }, [document.path, document.version, document.searchable, mimetype]);
 
   const firstPage = (
     <img
-      src={displayUrl(document.path, 'document', true)}
+      src={versionedUrl(displayUrl(document.path, 'document', true), document)}
       alt={document.title}
       onError={() => setBroken(true)}
       style={{ maxWidth: '100%', maxHeight: '60vh', background: 'white', display: broken ? 'none' : undefined }}
@@ -536,7 +538,9 @@ function DocumentForm({ document, correspondents, types, tags, fields, onSaved }
 }) {
   const [draft, setDraft] = useState<Draft>(() => draftOf(document, correspondents, types, fields));
   const [busy, setBusy] = useState<'save' | 'file' | null>(null);
-  useEffect(() => setDraft(draftOf(document, correspondents, types, fields)), [document, correspondents, types, fields]);
+  // What is written stays through a reading of the document that says nothing new, as after its pages were changed.
+  const known = JSON.stringify(draftOf(document, correspondents, types, fields));
+  useEffect(() => setDraft(JSON.parse(known)), [known]);
   // The fields offered for the type the form says, and those the document has values of.
   const typeSlug = (types ?? []).find((label) => label.name.toLowerCase() === draft.type.trim().toLowerCase())?.slug;
   const offered = fields.filter((field) => offeredFor(field, typeSlug) || document.fields?.[field.slug] !== undefined);
@@ -671,8 +675,8 @@ function DocumentForm({ document, correspondents, types, tags, fields, onSaved }
   );
 }
 
-/** The open document beside what is known about it, or above it where the page is narrow. */
-function DocumentDetail({ document, compact, side }: { document: DocumentCard; compact: boolean; side: ReactNode }) {
+/** The open document, its pages under it while they are changed, beside what is known about it, or above it where the page is narrow. */
+function DocumentDetail({ document, compact, pages, side }: { document: DocumentCard; compact: boolean; pages: ReactNode; side: ReactNode }) {
   return (
     <Box
       style={{
@@ -685,8 +689,15 @@ function DocumentDetail({ document, compact, side }: { document: DocumentCard; c
       }}
       p={compact ? 0 : 'md'}
     >
-      <Paper withBorder radius='md' style={{ flex: compact ? '0 0 auto' : 1, minWidth: 0, minHeight: compact ? undefined : 0, overflow: 'hidden' }}>
-        <DocumentView document={document} compact={compact} />
+      <Paper
+        withBorder
+        radius='md'
+        style={{ flex: compact ? '0 0 auto' : 1, minWidth: 0, minHeight: compact ? undefined : 0, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}
+      >
+        <Box style={{ flex: compact ? '0 0 auto' : 1, minHeight: 0 }}>
+          <DocumentView document={document} compact={compact} />
+        </Box>
+        {pages}
       </Paper>
       <ScrollArea type='auto' scrollbars='y' style={{ flex: compact ? '0 0 auto' : '0 0 340px', minHeight: 0 }}>
         <Box pr={compact ? 0 : 'sm'}>{side}</Box>
@@ -715,6 +726,8 @@ export default function DocumentsPage() {
   const [listed, setListed] = useState<DocumentCard[]>([]);
   const [shown, setShown] = useState<DocumentCard | null>(null);
   const pagesInput = useRef<HTMLInputElement>(null);
+  // The document whose pages are being changed.
+  const [paging, setPaging] = useState('');
 
   const view: View = viewParam === 'library' || (!viewParam && selected && !selected.startsWith(`${INBOX}/`)) ? 'library' : 'inbox';
   const fromList = useMemo(() => listed.find((document) => document.path === selected), [listed, selected]);
@@ -728,7 +741,7 @@ export default function DocumentsPage() {
     return () => {
       current = false;
     };
-  }, [selected, fromList]);
+  }, [selected, fromList, refreshed]);
 
   const refresh = () => {
     setRefreshed((n) => n + 1);
@@ -751,6 +764,15 @@ export default function DocumentsPage() {
     refresh();
   };
 
+  // Its bytes are others at the same address, and what was made of the old ones is made again.
+  const pagesChanged = (path: string) => {
+    bumpDerivativeVersion(path);
+    setPaging('');
+    setSelected(path);
+    refresh();
+  };
+  const canPage = shown !== null && mayWrite.value && shown.mimetype === 'application/pdf';
+
   const list = (
     <DocumentList
       view={view}
@@ -771,6 +793,7 @@ export default function DocumentsPage() {
         key={shown.path}
         document={shown}
         compact={phone}
+        pages={canPage && paging === shown.path && <PageStrip document={shown} onClose={() => setPaging('')} onChanged={pagesChanged} />}
         side={<DocumentForm document={shown} correspondents={correspondents.data} types={types.data} tags={tags.data} fields={fields} onSaved={saved} />}
       />
     )
@@ -811,6 +834,15 @@ export default function DocumentsPage() {
             }
             : undefined,
           items: [
+            canPage
+              ? {
+                label: 'Pages',
+                icon: 'files',
+                button: true,
+                active: paging === shown.path,
+                onClick: () => setPaging(paging === shown.path ? '' : shown.path),
+              }
+              : undefined,
             mayWrite.value ? { label: 'Photos of one document', icon: 'camera', onClick: () => pagesInput.current?.click() } : undefined,
             shown && !phone ? { label: 'Close the document', icon: 'x', onClick: () => setSelected('') } : undefined,
           ].filter((item): item is NonNullable<typeof item> => Boolean(item)),

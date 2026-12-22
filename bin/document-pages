@@ -1,0 +1,57 @@
+#!ts
+/** document-pages — turn, remove and reorder a document's pages, or say what pages it has. */
+import type { CmdReturn, Command } from '@ein/client';
+import { collectUnknownFlags, parseArgs, reportUnknownFlags } from '@ein/client';
+import { stepExitCode } from '@ems/client';
+import { resolve } from '@std/path';
+import type { DocumentPages } from '@documents/api';
+import { DocumentError, ensureRoot, fail } from '@documents/store';
+import { numbersOf, rotationsOf } from '@documents/flags';
+import { editPages, showPages } from '@documents/pages';
+
+const documentPages = async (cmd: Command): CmdReturn => {
+  const unknown: string[] = [];
+  const flags = parseArgs(cmd.args, { string: ['rotate', 'delete', 'order'], unknown: collectUnknownFlags(unknown) });
+  if (await reportUnknownFlags(cmd, unknown)) return 1;
+  if (flags._.length !== 1) return await fail(cmd, 'document-pages', new Error('name one document'));
+  const path = resolve(cmd.cwd, String(flags._[0]));
+  let answer: DocumentPages;
+  try {
+    const rotate = flags.rotate === undefined ? undefined : rotationsOf(String(flags.rotate));
+    const remove = flags.delete === undefined ? undefined : numbersOf('--delete', String(flags.delete));
+    const order = flags.order === undefined ? undefined : numbersOf('--order', String(flags.order));
+    await ensureRoot(cmd);
+    answer = rotate || remove || order ? await editPages(cmd, path, { rotate, remove, order }) : await showPages(cmd, path);
+  } catch (error) {
+    await fail(cmd, 'document-pages', error);
+    return error instanceof DocumentError ? 1 : stepExitCode(error);
+  }
+  if (cmd.json) await cmd.writeJSON(answer satisfies DocumentPages);
+  else {
+    await cmd.writeLn(`${answer.path}  (${answer.count} ${answer.count === 1 ? 'page' : 'pages'})`);
+    if (answer.trashed) await cmd.writeLn(`the document as it was: trash restore ${answer.trashed}`);
+  }
+  return 0;
+};
+
+documentPages.spec = {
+  name: 'document-pages',
+  effect: 'write' as const,
+  description:
+    "Turn, remove and reorder a PDF document's pages, each named by its number in the document as it is. The new PDF takes the document's name, permissions and description, its text is read again, and the old one goes to the trash. With no change asked for, say how many pages it has and draw them small on one picture",
+  args: [{ name: 'document', type: 'path' as const, description: 'the document, a PDF' }],
+  flags: [
+    {
+      name: 'rotate',
+      type: 'string' as const,
+      description: 'degrees clockwise to turn a page, <page>:<degrees>, several separated by commas: 2:90,3:180; or degrees alone for every page: 180',
+    },
+    { name: 'delete', type: 'string' as const, description: 'the pages to remove, separated by commas: 3,4' },
+    { name: 'order', type: 'string' as const, description: 'the pages in their new order, separated by commas, every page that is not removed named once: 3,1,2' },
+  ],
+  examples: ['document-pages scan.pdf --rotate 180', 'document-pages scan.pdf --rotate 2:90 --delete 3 --order 4,1,2', 'document-pages scan.pdf'],
+  returns:
+    "The document (path) and its page count; after a change trashed, the old one's entry in the trash; without one sheet, the picture of its first 500 pages: its path, the columns, the tile's size and each page's size in it.",
+};
+
+export default documentPages;

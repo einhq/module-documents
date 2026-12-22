@@ -3,10 +3,12 @@
 import type { CmdReturn, Command } from '@ein/client';
 import { collectUnknownFlags, parseArgs, reportUnknownFlags } from '@ein/client';
 import { stepExitCode } from '@ems/client';
-import { resolve } from '@std/path';
+import { dirname, resolve } from '@std/path';
 import type { SplitDocument } from '@documents/api';
-import { describeDocument, DocumentError, ensureRoot, fail } from '@documents/store';
-import { cutParts, planAt, planSplit, readPages, separatorOf, type SplitPlan } from '@documents/split';
+import { describeDocument, DocumentError, ensureRoot, fail, INBOX } from '@documents/store';
+import { numbersOf } from '@documents/flags';
+import { countPages, settleParts } from '@documents/pages';
+import { cutParts, planAt, planBefore, planSplit, readPages, separatorOf, type SplitPlan } from '@documents/split';
 
 /** Set an archive serial number a sticker gave, unless the document has one; what went wrong, if anything. */
 const giveAsn = async (cmd: Command, path: string, asn: number): Promise<string | undefined> => {
@@ -21,19 +23,21 @@ const giveAsn = async (cmd: Command, path: string, asn: number): Promise<string 
   }
 };
 
-const split = async (cmd: Command, path: string, at: number[] | undefined): Promise<SplitDocument> => {
+/** Where a cut by hand is made: at separator pages, which are left out, or before the pages the parts begin with. */
+type ByHand = { at: number[] } | { before: number[] };
+
+const split = async (cmd: Command, path: string, byHand?: ByHand): Promise<SplitDocument> => {
   const node = await cmd.sys.vfs.get<{ mimetype?: string; splitInto?: string[]; pages?: number }>(cmd.access, path);
   if (node.type !== 'file' || node.attrs.mimetype !== 'application/pdf') throw new DocumentError(`${path} is not a PDF`);
   if (node.attrs.splitInto?.length) throw new DocumentError(`${path} is cut into its documents already`);
   let plan: SplitPlan;
   let count: number;
-  if (at) {
-    const read = node.attrs.pages ?? (await readPages(cmd, path))?.count;
-    if (!read) return { path, pages: 0, separators: [], parts: [], skipped: 'its pages are not counted yet' };
-    count = read;
-    const wrong = at.find((n) => !(n >= 1 && n <= count));
+  if (byHand) {
+    count = await countPages(cmd, path, node);
+    const named = 'at' in byHand ? byHand.at : byHand.before;
+    const wrong = named.find((n) => !(n >= 1 && n <= count));
     if (wrong !== undefined) throw new DocumentError(`${path} has ${count} pages; no page ${wrong}`);
-    plan = planAt(count, at);
+    plan = 'at' in byHand ? planAt(count, byHand.at) : planBefore(count, byHand.before);
   } else {
     const read = await readPages(cmd, path);
     await cmd.sys.vfs.update(cmd.access, path, { attrs: { pagesReadAt: new Date().toISOString() } });
@@ -70,26 +74,26 @@ const split = async (cmd: Command, path: string, at: number[] | undefined): Prom
     if (problem) problems.push(problem);
     parts.push({ path: part, pages: plan.parts[index], ...(asn !== undefined && !problem ? { asn } : {}) });
   }
-  return { path, pages: count, separators: plan.separators, parts, ...(problems.length ? { problems } : {}) };
+  const trashed = byHand && dirname(path) !== INBOX ? await settleParts(cmd, path, made) : undefined;
+  return { path, pages: count, separators: plan.separators, parts, ...(trashed ? { trashed } : {}), ...(problems.length ? { problems } : {}) };
 };
 
 const documentSplit = async (cmd: Command): CmdReturn => {
   const unknown: string[] = [];
-  const flags = parseArgs(cmd.args, { string: ['at'], unknown: collectUnknownFlags(unknown) });
+  const flags = parseArgs(cmd.args, { string: ['at', 'before'], unknown: collectUnknownFlags(unknown) });
   if (await reportUnknownFlags(cmd, unknown)) return 1;
   if (flags._.length !== 1) return await fail(cmd, 'document-split', new Error('name one PDF'));
   const path = resolve(cmd.cwd, String(flags._[0]));
-  let at: number[] | undefined;
-  if (flags.at !== undefined) {
-    at = String(flags.at).split(',').map((n) => n.trim()).filter(Boolean).map(Number);
-    if (at.length === 0 || at.some((n) => !Number.isInteger(n))) {
-      return await fail(cmd, 'document-split', new Error(`--at is page numbers separated by commas, got '${flags.at}'`));
-    }
-  }
   let made: SplitDocument;
   try {
+    if (flags.at !== undefined && flags.before !== undefined) throw new DocumentError('cut --at separator pages or --before pages, not both');
+    const byHand = flags.at !== undefined
+      ? { at: numbersOf('--at', String(flags.at)) }
+      : flags.before !== undefined
+      ? { before: numbersOf('--before', String(flags.before)) }
+      : undefined;
     await ensureRoot(cmd);
-    made = await split(cmd, path, at);
+    made = await split(cmd, path, byHand);
   } catch (error) {
     await fail(cmd, 'document-split', error);
     return error instanceof DocumentError ? 1 : stepExitCode(error);
@@ -102,6 +106,7 @@ const documentSplit = async (cmd: Command): CmdReturn => {
         `${part.path}  (${part.pages.length === 1 ? 'page' : 'pages'} ${part.pages.join(', ')}${part.asn !== undefined ? `; archive serial number ${part.asn}` : ''})`,
       );
     }
+    if (made.trashed) await cmd.writeLn(`the document as it was: trash restore ${made.trashed}`);
     for (const problem of made.problems ?? []) await cmd.writeError(`document-split: ${problem}\n`);
   }
   return 0;
@@ -111,12 +116,19 @@ documentSplit.spec = {
   name: 'document-split',
   effect: 'write' as const,
   description:
-    'Cut a batch scan into the documents it holds, each a PDF beside it, the scan kept until they are all filed. Its pages are read for separator sheets, as Separator sheets (CFG_DOCUMENTS_SEPARATOR) says, and blank pages are left out; or it is cut at the pages --at names. A barcode ASN<number> on a document gives it its archive serial number',
+    'Cut a batch scan into the documents it holds, each a PDF beside it, the scan kept until they are all filed. Its pages are read for separator sheets, as Separator sheets (CFG_DOCUMENTS_SEPARATOR) says, and blank pages are left out; or it is cut at the pages --at names, or before those --before names. One cut by hand outside the inbox goes to the trash at once, its parts keeping whom it is from, its type, date and tags. A barcode ASN<number> on a document gives it its archive serial number',
   args: [{ name: 'pdf', type: 'path' as const, description: 'the batch scan, a PDF' }],
-  flags: [{ name: 'at', type: 'string' as const, description: 'the separator pages, left out, separated by commas: 3,5. Every other page is kept' }],
-  examples: ['document-split /archive/documents/inbox/20251206_140517.pdf', 'document-split /archive/documents/inbox/scan.pdf --at 3,5'],
+  flags: [
+    { name: 'at', type: 'string' as const, description: 'the separator pages, left out, separated by commas: 3,5. Every other page is kept' },
+    { name: 'before', type: 'string' as const, description: 'the pages a new document begins with, separated by commas: 3,5. Every page is kept' },
+  ],
+  examples: [
+    'document-split /archive/documents/inbox/20251206_140517.pdf',
+    'document-split /archive/documents/inbox/scan.pdf --at 3,5',
+    'document-split two-letters.pdf --before 3',
+  ],
   returns:
-    'The PDF (path), its page count (pages), the separator pages, and the parts cut with their pages and archive serial numbers; or skipped, and why none was cut, with the archive serial number of a PDF that holds one document; problems with an archive serial number.',
+    'The PDF (path), its page count (pages), the separator pages, and the parts cut with their pages and archive serial numbers, and trashed, its entry in the trash when it is not kept; or skipped, and why none was cut, with the archive serial number of a PDF that holds one document; problems with an archive serial number.',
 };
 
 export default documentSplit;
