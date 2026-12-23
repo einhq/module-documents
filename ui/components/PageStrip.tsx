@@ -53,9 +53,8 @@ function PickDocuments({ document, opened, onClose, onMerged }: {
   useEffect(() => {
     if (!opened) return;
     let current = true;
-    const lists = words ? [`documents --inbox ${shq(words)}`, `documents ${shq(words)}`] : ['documents --inbox'];
-    void Promise.all(lists.map((list) => execCommand<DocumentPage>(list))).then(
-      (pages) => current && setFound(pages.flatMap((page) => page.documents).filter((each) => each.mimetype === 'application/pdf' && each.path !== document.path)),
+    void execCommand<DocumentPage>(words ? `documents ${shq(words)}` : 'documents --inbox').then(
+      (page) => current && setFound(page.documents.filter((each) => each.mimetype === 'application/pdf' && each.path !== document.path)),
       (error) => current && notify({ message: messageOf(error), color: 'red' }),
     );
     return () => {

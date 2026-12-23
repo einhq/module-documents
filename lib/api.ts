@@ -123,7 +123,12 @@ export type DocumentSuggestions = {
 };
 
 /** A page of documents, and where the next one starts when there are more. */
-export type DocumentPage = { documents: DocumentCard[]; next?: string };
+export type DocumentPage = {
+  documents: DocumentCard[];
+  next?: string;
+  /** What the same words find among the other types, when a type was asked for: how many, and the best of them. */
+  otherTypes?: { count: number; best: Pick<DocumentCard, 'path' | 'title' | 'mimetype' | 'documentType' | 'documentDate'>[] };
+};
 
 /** A correspondent or a document type: its slug, its file, what it is called, and other names for it. */
 export type DocumentLabel = {

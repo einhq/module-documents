@@ -1,0 +1,4 @@
+# The documents commands the assistant offers its model as tools, one a line. Each is described by
+# its own --help; one that writes becomes a proposal the user runs.
+documents
+document-text

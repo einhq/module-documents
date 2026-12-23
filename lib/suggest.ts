@@ -29,6 +29,7 @@ import {
   DOCUMENT_TYPE,
   type DocumentFields,
   DOCUMENTS_ROOT,
+  extractedText,
   fieldsFor,
   HOUSEHOLD_FOLDERS,
   INBOX,
@@ -50,20 +51,6 @@ const SIMILAR_SURE = 0.9;
 /** Filed documents looked at, and nearest ones asked for. */
 const FILED = 5000;
 const NEAREST = 10;
-
-/** A file's extracted text, or '' when it has none (yet). */
-const textOf = async (cmd: Command, path: string): Promise<string> => {
-  try {
-    const handle = await cmd.sys.vfs.open(cmd.access, `${path}/metadata/content`, { mode: 'r' });
-    try {
-      return await new Response(handle.readable).text();
-    } finally {
-      await handle.close();
-    }
-  } catch {
-    return '';
-  }
-};
 
 /** The label a rule or a name in the text gives, the sure kind of suggestion. */
 const byWords = (text: string, labels: DocumentLabel[], names: boolean): SuggestedValue | undefined => {
@@ -135,7 +122,7 @@ const bySimilar = async (cmd: Command, path: string): Promise<{ correspondent?: 
 
 /** What the document at `path` suggests it is; nothing for a text not read yet. */
 export const suggestFor = async (cmd: Command, path: string, today = new Date().toISOString().slice(0, 10)): Promise<DocumentSuggestions> => {
-  const text = await textOf(cmd, path);
+  const text = await extractedText(cmd, path);
   const suggested: DocumentSuggestions = { at: new Date().toISOString() };
   if (!text.trim()) return suggested;
   const [correspondents, types] = await Promise.all([listLabels(cmd, CORRESPONDENT), listLabels(cmd, DOCUMENT_TYPE)]);

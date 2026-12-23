@@ -127,7 +127,7 @@ export const viewOptions = (view: DocumentView, today = new Date().toISOString()
     return filter.value === undefined ? filter : { ...filter, value: relativeDate(filter.value, today) };
   });
   return {
-    ...(view.filter.inbox ? { inbox: true } : {}),
+    ...(view.filter.inbox ? { inbox: true } : { filed: true }),
     ...(view.filter.correspondent ? { correspondent: view.filter.correspondent } : {}),
     ...(view.filter.type ? { documentType: view.filter.type } : {}),
     ...(view.filter.tag ? { tag: view.filter.tag } : {}),

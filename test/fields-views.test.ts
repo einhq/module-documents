@@ -5,7 +5,7 @@
  * them, a document's suggested fields, and views saved, shown, shadowed, pinned and removed.
  */
 import { assert, assertEquals, assertStringIncludes } from '@std/assert';
-import { createTestContext } from '@ein/testing';
+import { createTestContext, type ShellClient } from '@ein/testing';
 import type { DocumentCard, DocumentFieldDef, DocumentPage, DocumentView, SuggestedDocument } from '@documents/api';
 import { DEFAULT_FIELDS, fieldOf, parseFilter, parseValue, relativeDate, suggestField } from '@documents/fields';
 
@@ -73,6 +73,20 @@ Deno.test({ name: 'fields and views', sanitizeResources: false, sanitizeOps: fal
         assertEquals([paid.slug, paid.kind, paid.types], ['paid', 'yesno', ['invoice']]);
         // What is not given is kept.
         assertEquals((await anna.execJson<DocumentFieldDef>('document-field Paid --find Betald')).types, ['invoice']);
+
+        // So is what others change of the field at the same moment.
+        const others: ShellClient[] = [];
+        while (others.length < 3) others.push(await testCtx.server.createShellClient({ username: 'anna', password: 'hunter2' }));
+        try {
+          await anna.execJson('document-field Cover --kind choice --option Home');
+          const changes = ['--find Skydd', '--type Policy', '--option Home --option Car'];
+          await Promise.all(changes.map((change, at) => others[at].execJson(`document-field Cover ${change}`)));
+          const cover = (await anna.execJson<DocumentFieldDef[]>('document-fields')).find((field) => field.slug === 'cover')!;
+          assertEquals([cover.find, cover.types, cover.options], [['Skydd'], ['policy'], ['Home', 'Car']]);
+          await admin.execString('rm /archive/documents/fields/cover.yaml');
+        } finally {
+          for (const other of others) other.close();
+        }
       });
 
       await t.step("a document's fields are set, read and taken away", async () => {

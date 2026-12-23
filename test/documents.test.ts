@@ -107,18 +107,21 @@ const steps = async (t: Deno.TestContext, connect: Connect) => {
     });
 
     await t.step('the library is listed by date, newest first, narrowed by correspondent, type, tag and dates, a page at a time', async () => {
-      const all = await anna.execJson<DocumentPage>('documents');
+      const all = await anna.execJson<DocumentPage>('documents --filed');
       assertEquals(all.documents.map((document) => document.documentDate), ['2025-10', '2025-09-05', '2024-12-01', undefined]);
       assert(all.documents.every((document) => !document.inbox));
       assertEquals(titles(await anna.execJson<DocumentPage>("documents --correspondent 'Kowhai Energy AB'")), ['electricity', 'electricity (2)']);
       assertEquals(titles(await anna.execJson<DocumentPage>('documents --type policy')), ['insurance']);
+      assertEquals(titles(await anna.execJson<DocumentPage>('documents --type policy policy')), ['insurance']);
       assertEquals(titles(await anna.execJson<DocumentPage>('documents --tag electricity')), ['electricity']);
       assertEquals(titles(await anna.execJson<DocumentPage>('documents --from 2025-01 --to 2025-09')), ['electricity']);
-      assertEquals((await anna.execJson<DocumentPage>('documents --correspondent nobody')).documents, []);
-      const first = await anna.execJson<DocumentPage>('documents --limit 3');
+      assertEquals(titles(await anna.execJson<DocumentPage>('documents --correspondent kowhai')), ['electricity', 'electricity (2)']);
+      await assertRejects(() => anna.execJson('documents --correspondent nobody'), Error, 'no correspondent nobody: there are');
+      await assertRejects(() => anna.execJson('documents --type Insurance'), Error, 'Policy');
+      const first = await anna.execJson<DocumentPage>('documents --filed --limit 3');
       assertEquals(first.documents.length, 3);
       assert(first.next);
-      const rest = await anna.execJson<DocumentPage>(`documents --limit 3 --after ${first.next}`);
+      const rest = await anna.execJson<DocumentPage>(`documents --filed --limit 3 --after ${first.next}`);
       assertEquals([rest.documents.length, rest.next], [1, undefined]);
       assertEquals(await anna.execJson<DocumentTag[]>('document-tags'), [{ name: 'electricity', count: 1 }, { name: 'home', count: 1 }]);
     });
@@ -127,7 +130,9 @@ const steps = async (t: Deno.TestContext, connect: Connect) => {
       await anna.execJson("document-set /archive/documents/Policy/2025-10/insurance.pdf --note 'home insurance, renews in October'");
       assertEquals(titles(await anna.execJson<DocumentPage>('documents insurance')), ['insurance']);
       assertEquals(titles(await anna.execJson<DocumentPage>('documents autogiro')), ['electricity']);
-      assertEquals(titles(await anna.execJson<DocumentPage>('documents renews --type Invoice')), []);
+      const renewing = await anna.execJson<DocumentPage>('documents renews --type Invoice');
+      assertEquals([titles(renewing), renewing.otherTypes?.count, renewing.otherTypes?.best.map((each) => each.title)], [[], 1, ['insurance']]);
+      assertEquals((await anna.execJson<DocumentPage>('documents renews --type policy')).otherTypes, undefined);
     });
 
     await t.step('words find a document by what its text holds as written, as words of their own or inside one', async () => {
@@ -200,6 +205,26 @@ const steps = async (t: Deno.TestContext, connect: Connect) => {
       await anna.execString('echo paper > /home/anna/letter.pdf');
       assertEquals((await anna.execJson<DocumentCard>('document-set /home/anna/letter.pdf --type Letter')).documentType, 'letter');
       await assertRejects(() => anna.execJson('document-file /home/anna/letter.pdf'));
+    });
+
+    await t.step('what a document says is printed, and one without text says why there is none', async () => {
+      const letter = `${INBOX}/notice from school.pdf`;
+      await anna.execString(`echo paper > '${letter}' && mkdir -p '${letter}/metadata'`);
+      await assertRejects(() => anna.execString(`document-text '${letter}'`), Error, 'its text has not been read yet');
+      await anna.execString(`attrs '${letter}' -s textIndexedAt=2025-10-01T00:00:00Z`);
+      await assertRejects(() => anna.execString(`document-text '${letter}'`), Error, 'no text was found in it');
+      await anna.execString(`printf 'Sports day\\nFriday 12 June' > '${letter}/metadata/content'`);
+      assertEquals((await anna.execString(`document-text '${letter}'`)).trimEnd(), 'Sports day\nFriday 12 June');
+    });
+
+    await t.step('what is filed and what waits are listed together, with words or without, or either alone', async () => {
+      const library = titles(await anna.execJson<DocumentPage>('documents --filed'));
+      assert(library.length > 0 && !library.includes('notice from school'));
+      assertEquals(titles(await anna.execJson<DocumentPage>('documents')).sort(), [...library, 'notice from school'].sort());
+      assertEquals(titles(await anna.execJson<DocumentPage>('documents school')), ['notice from school']);
+      assertEquals(titles(await anna.execJson<DocumentPage>('documents --filed school')), []);
+      assertEquals(titles(await anna.execJson<DocumentPage>('documents --inbox school')), ['notice from school']);
+      await assertRejects(() => anna.execJson('documents --filed --inbox'));
     });
   } finally {
     for (const client of clients) client.close();

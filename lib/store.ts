@@ -139,22 +139,23 @@ export const readText = async (cmd: Command, path: string): Promise<string> => {
   }
 };
 
-/** Write a household's YAML file, made as `access` (the caller's unless given), in the group `gid` when given. */
-export const writeText = async (cmd: Command, path: string, text: string, access = cmd.access, gid?: number): Promise<void> => {
-  const bytes = new TextEncoder().encode(text);
+/** The text read from the document at `path`, or '' when it has none (yet). */
+export const extractedText = async (cmd: Command, path: string): Promise<string> => await readText(cmd, `${path}/metadata/content`).catch(() => '');
+
+/** Rewrite a household's YAML file by its text, one not there made, empty, as `access` (the caller's unless given), in the group `gid` when given. */
+const changeText = async (cmd: Command, path: string, change: (text: string) => string, access = cmd.access, gid?: number): Promise<void> => {
   if (!(await cmd.sys.vfs.exists(access, path, { follow: false }))) {
-    await cmd.sys.vfs.create(access, 'file', dirname(path), basename(path), {
+    await cmd.sys.vfs.ensure(access, 'file', dirname(path), basename(path), {
       props: { mode: LABEL_MODE, tier: 'db', ...(gid !== undefined ? { gid } : {}) },
-      attrs: { name: basename(path), mimetype: 'application/yaml', size: bytes.length },
+      attrs: { name: basename(path), mimetype: 'application/yaml', size: 0 },
     });
   }
-  const handle = await cmd.sys.vfs.open(access, path, { mode: 'w' });
-  try {
-    await handle.write(bytes);
-  } finally {
-    await handle.close();
-  }
+  await cmd.sys.vfs.rewrite(access, path, change);
 };
+
+/** Write a household's YAML file, made as `access` (the caller's unless given), in the group `gid` when given. */
+export const writeText = async (cmd: Command, path: string, text: string, access = cmd.access, gid?: number): Promise<void> =>
+  await changeText(cmd, path, () => text, access, gid);
 
 type LabelKind = { folder: string; attr: 'correspondent' | 'documentType'; noun: string };
 export const CORRESPONDENT: LabelKind = { folder: CORRESPONDENTS, attr: 'correspondent', noun: 'correspondent' };
@@ -198,19 +199,24 @@ export const listTags = async (cmd: Command): Promise<DocumentTag[]> => {
   return buckets.map((bucket) => ({ name: String(bucket.key[0]), count: bucket.count })).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
 };
 
+/** The field `slug` as `text`, its file at `path`, says it; one that is not YAML is a field of its slug's name. */
+const fieldIn = (slug: string, path: string, text: string): FieldDef => {
+  let raw: unknown;
+  try {
+    raw = parse(text);
+  } catch {
+    raw = undefined;
+  }
+  return fieldOf(slug, path, raw);
+};
+
 /** Every field the household defines, by name, from its file in `fields/`. */
 export const listFields = async (cmd: Command): Promise<FieldDef[]> => {
   await ensureRoot(cmd);
   const files = (await cmd.sys.vfs.children(cmd.access, FIELDS)).filter((entry) => entry.node.type === 'file' && entry.name.endsWith('.yaml'));
   const fields = await Promise.all(files.map(async (entry) => {
     const path = `${FIELDS}/${entry.name}`;
-    let raw: unknown;
-    try {
-      raw = parse(await readText(cmd, path));
-    } catch {
-      raw = undefined;
-    }
-    return fieldOf(basename(entry.name, '.yaml'), path, raw);
+    return fieldIn(basename(entry.name, '.yaml'), path, await readText(cmd, path).catch(() => ''));
   }));
   return fields.sort((a, b) => a.name.localeCompare(b.name));
 };
@@ -226,21 +232,32 @@ type FieldSpec = Partial<Pick<FieldDef, 'kind' | 'types' | 'options' | 'currency
 
 /** Define the field `spec` names, or change the one by that name or slug; its types are given by name, slug or other name. */
 export const defineField = async (cmd: Command, spec: FieldSpec): Promise<FieldDef> => {
-  const fields = await listFields(cmd);
-  const known = findField(fields, spec.name);
-  const slug = known?.slug ?? fieldSlugOf(spec.name);
-  const types = spec.types ? await Promise.all(spec.types.map((type) => labelSlugIfAny(cmd, DOCUMENT_TYPE, type))) : known?.types ?? [];
-  const def = fieldOf(slug, `${FIELDS}/${slug}.yaml`, {
-    name: known && spec.name.trim().toLocaleLowerCase() === known.slug ? known.name : spec.name.trim(),
-    kind: spec.kind ?? known?.kind ?? 'text',
-    ...(types.length ? { types } : {}),
-    options: spec.options ?? known?.options ?? [],
-    ...(spec.currency ?? known?.currency ? { currency: spec.currency ?? known?.currency } : {}),
-    find: spec.find ?? known?.find ?? [],
+  const listed = findField(await listFields(cmd), spec.name);
+  const slug = listed?.slug ?? fieldSlugOf(spec.name);
+  const path = `${FIELDS}/${slug}.yaml`;
+  const given = spec.types && await Promise.all(spec.types.map((type) => labelSlugIfAny(cmd, DOCUMENT_TYPE, type)));
+  /** The field as `spec` makes it of `known`, what its file says. */
+  const changed = (known: FieldDef | undefined): FieldDef => {
+    const types = given ?? known?.types ?? [];
+    const currency = spec.currency ?? known?.currency;
+    const def = fieldOf(slug, path, {
+      name: known && spec.name.trim().toLocaleLowerCase() === known.slug ? known.name : spec.name.trim(),
+      kind: spec.kind ?? known?.kind ?? 'text',
+      ...(types.length ? { types } : {}),
+      options: spec.options ?? known?.options ?? [],
+      ...(currency ? { currency } : {}),
+      find: spec.find ?? known?.find ?? [],
+    });
+    if (def.problem) throw new DocumentError(`${def.name}: ${def.problem}`);
+    return def;
+  };
+  // Refused before a new field's file is made.
+  let def = changed(listed);
+  await changeText(cmd, path, (text) => {
+    def = changed(text.trim() ? fieldIn(slug, path, text) : undefined);
+    const { slug: _slug, path: _path, problem: _problem, ...written } = def;
+    return stringify(Object.fromEntries(Object.entries(written).filter(([, value]) => !(Array.isArray(value) && value.length === 0))));
   });
-  if (def.problem) throw new DocumentError(`${def.name}: ${def.problem}`);
-  const { slug: _slug, path: _path, problem: _problem, ...written } = def;
-  await writeText(cmd, def.path, stringify(Object.fromEntries(Object.entries(written).filter(([, value]) => !(Array.isArray(value) && value.length === 0)))));
   return def;
 };
 
@@ -257,6 +274,29 @@ const findLabel = (labels: DocumentLabel[], given: string): DocumentLabel | unde
 /** The slug of the correspondent or type `given` names, or for one there is not its own slug, which no document names. */
 export const labelSlugIfAny = async (cmd: Command, kind: LabelKind, given: string): Promise<string> =>
   findLabel(await listLabels(cmd, kind), given.trim())?.slug ?? slugOf(given);
+
+/** How many names an error lists at most. */
+const NAMES_LISTED = 40;
+
+/**
+ * The slug of the correspondent or type `given` names, for narrowing a list to it: by its slug or a
+ * name, or by a part of one that only one of them has (`Kestrel` for Kestrel Mutual Insurance). One
+ * that names none is refused with the names there are, those with that part first.
+ */
+export const knownLabelSlug = async (cmd: Command, kind: LabelKind, given: string): Promise<string> => {
+  const labels = await listLabels(cmd, kind);
+  const exact = findLabel(labels, given.trim());
+  if (exact) return exact.slug;
+  const folded = given.trim().toLocaleLowerCase();
+  const holds = (label: DocumentLabel) => folded !== '' && [label.name, ...label.aliases].some((name) => name.toLocaleLowerCase().includes(folded));
+  const near = labels.filter(holds);
+  if (near.length === 1) return near[0].slug;
+  const names = [...near, ...labels.filter((label) => !holds(label))].map((label) => label.name);
+  const listed = names.length > NAMES_LISTED ? `${names.slice(0, NAMES_LISTED).join(', ')} and ${names.length - NAMES_LISTED} more` : names.join(', ');
+  throw new DocumentError(
+    `${near.length ? `more than one ${kind.noun} is called ${given}` : `no ${kind.noun} ${given}`}: there ${names.length === 1 ? 'is' : 'are'} ${listed || 'none'}`,
+  );
+};
 
 /** The slug of the correspondent or type `given` names; a name none has makes a new one, its file named after the name. */
 const labelSlug = async (cmd: Command, kind: LabelKind, given: string): Promise<string> => {
@@ -461,6 +501,8 @@ export const fileDocument = async (cmd: Command, path: string): Promise<FiledDoc
 
 export type ListOptions = {
   inbox?: boolean;
+  /** What has been filed, without what waits in the inbox. */
+  filed?: boolean;
   correspondent?: string;
   documentType?: string;
   tag?: string;
@@ -537,9 +579,9 @@ type Cursor = { undated?: true; after?: { value: string | null; id: string } };
 
 /**
  * A page of documents. The inbox lists all that wait in it, the oldest first or by the sort asked
- * for; the library what has
- * been filed, by the documents' own dates, the newest first, or by a field's values either way, and
- * then those without by name. Both narrow to a correspondent, a type, a tag, a span of dates and
+ * for; otherwise what has been filed, and what waits too unless `filed` is asked for, by the
+ * documents' own dates, the newest first, or by a field's values either way, and then those without
+ * by name. A filed document comes without what its text suggested, which `readDocument` has. Both narrow to a correspondent, a type, a tag, a span of dates and
  * fields' values. Words rank what is left, the best
  * first, in one page: a text that holds them as written, then the title, name or note, then what
  * the text is about.
@@ -576,14 +618,14 @@ export const listDocuments = async (cmd: Command, options: ListOptions): Promise
     cmd.sys.vfs.query(cmd.access, {
       types: ['file'],
       within: options.inbox ? INBOX : DOCUMENTS_ROOT,
-      ...(options.inbox ? {} : { notWithin: [INBOX, ...HOUSEHOLD_FOLDERS] }),
+      ...(options.inbox ? {} : { notWithin: [...(options.filed ? [INBOX] : []), ...HOUSEHOLD_FOLDERS] }),
       where: [
         ...filtersOf(options) as AttrCondition[],
         ...onFields,
         ...(undated ? [{ ref: options.inbox ? 'documentDate' : sortRef, op: 'missing' as const }] : []),
         // A photo made into a document waits beside it, and is not one of its own; nor is a batch
         // scan cut into the documents it holds.
-        ...(options.inbox ? [{ ref: 'scannedInto', op: 'missing' as const }] : []),
+        ...(options.filed ? [] : [{ ref: 'scannedInto', op: 'missing' as const }]),
         { ref: 'splitInto', op: 'missing' as const },
       ],
       orderBy: undated ? { ref: 'name', dir: 'asc' as const } : options.inbox ? { ref: 'documentDate', dir: 'desc' as const } : { ref: sortRef, dir: sortDir },
@@ -591,7 +633,10 @@ export const listDocuments = async (cmd: Command, options: ListOptions): Promise
       limit: limit + 1,
     });
   const cardsOf = (rows: Awaited<ReturnType<typeof ask>>) =>
-    rows.filter((row) => isDocumentPath(row.absPath)).map((row) => ({ ...cardOf(row.absPath, row.node.attrs as DocumentAttrs, bornOf(row.node.props)), id: row.id }));
+    rows.filter((row) => isDocumentPath(row.absPath)).map((row) => {
+      const { suggested, ...card } = cardOf(row.absPath, row.node.attrs as DocumentAttrs, bornOf(row.node.props));
+      return { ...card, ...(card.inbox && suggested ? { suggested } : {}), id: row.id };
+    });
   const plain = (cards: ReturnType<typeof cardsOf>) => cards.map(({ id: _id, ...card }) => card);
 
   if (options.inbox) {

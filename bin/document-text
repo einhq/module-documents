@@ -1,0 +1,31 @@
+#!ts
+/** document-text — what a document says: the text read from it, a scan's and a photographed page's too. */
+import type { CmdReturn, Command } from '@ein/client';
+import { DocumentError, extractedText, fail, readDocument, readText } from '@documents/store';
+
+const documentText = async (cmd: Command): CmdReturn => {
+  try {
+    const { path, mimetype } = await readDocument(cmd, cmd.args[0]);
+    const text = await extractedText(cmd, path) || (mimetype?.startsWith('text/') ? await readText(cmd, path) : '');
+    if (!text.trim()) {
+      const read = (await cmd.sys.vfs.get<{ textIndexedAt?: string }>(cmd.access, path)).attrs.textIndexedAt;
+      throw new DocumentError(`${path}: ${read ? 'no text was found in it' : 'its text has not been read yet'}`);
+    }
+    await cmd.write(text.endsWith('\n') ? text : `${text}\n`);
+    return 0;
+  } catch (error) {
+    return await fail(cmd, 'document-text', error);
+  }
+};
+
+documentText.spec = {
+  name: 'document-text',
+  effect: 'read' as const,
+  json: false,
+  description: "Print what a document says: a PDF's or a Word file's own text, or what was read off a scan or a photographed page",
+  args: [{ name: 'document', type: 'path' as const, description: 'the document file' }],
+  examples: ["document-text '/archive/documents/2025/Kowhai Energy/bill.pdf'", 'document-text manual.pdf | grep -i filter'],
+  returns: 'The text, as it was read.',
+};
+
+export default documentText;

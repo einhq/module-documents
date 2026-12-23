@@ -230,7 +230,7 @@ function DocumentList({ view, onView, selected, onOpen, refreshed, correspondent
 
   const command = saved ? ['documents', `--view ${shq(saved)}`, words ? shq(words) : ''].filter(Boolean).join(' ') : [
     'documents',
-    view === 'inbox' ? '--inbox' : '',
+    view === 'inbox' ? '--inbox' : '--filed',
     view === 'library' && correspondent ? `--correspondent ${shq(correspondent)}` : '',
     view === 'library' && type ? `--type ${shq(type)}` : '',
     view === 'library' && tag ? `--tag ${shq(tag)}` : '',

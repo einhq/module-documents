@@ -1,10 +1,10 @@
 #!ts
-/** documents — the inbox, or a page of the library, narrowed and found by words. */
+/** documents — a page of the documents, what is filed and what waits in the inbox or either alone, narrowed and found by words. */
 import type { CmdReturn, Command } from '@ein/client';
-import { collectUnknownFlags, parseArgs, reportUnknownFlags } from '@ein/client';
+import { collectUnknownFlags, parseArgs, reportUnknownFlags, shq } from '@ein/client';
 import type { DocumentPage } from '@documents/api';
 import { type FieldFilter, formatValue, parseFilter } from '@documents/fields';
-import { CORRESPONDENT, DOCUMENT_TYPE, DocumentError, fail, labelSlugIfAny, listDocuments, type ListOptions } from '@documents/store';
+import { CORRESPONDENT, DOCUMENT_TYPE, DocumentError, fail, knownLabelSlug, listDocuments, type ListOptions } from '@documents/store';
 import { findView, listViews, viewOptions } from '@documents/views';
 
 /** `due` or `due:asc`: a sort by the documents' dates or a field, newest or largest first unless asked. */
@@ -14,16 +14,21 @@ const sortOf = (given: string): NonNullable<ListOptions['sort']> => {
   return { by, dir };
 };
 
+/** How many documents of other types are counted, and how many of them named, when a type is given with words. */
+const OTHERS_COUNTED = 500;
+const OTHERS_NAMED = 5;
+
 const documents = async (cmd: Command): CmdReturn => {
   const unknown: string[] = [];
   const flags = parseArgs(cmd.args, {
     string: ['correspondent', 'type', 'tag', 'from', 'to', 'after', 'limit', 'field', 'sort', 'view'],
     collect: ['field'],
-    boolean: ['inbox'],
+    boolean: ['inbox', 'filed'],
     unknown: collectUnknownFlags(unknown),
   });
   if (await reportUnknownFlags(cmd, unknown)) return 1;
   try {
+    if (flags.inbox && flags.filed) throw new DocumentError('--inbox and --filed are two lists: give one');
     const limit = flags.limit === undefined ? 50 : Number(flags.limit);
     if (!Number.isInteger(limit) || limit < 1 || limit > 500) throw new DocumentError(`--limit must be a whole number from 1 to 500, got '${flags.limit}'`);
     const view = flags.view ? findView(await listViews(cmd), String(flags.view)) : undefined;
@@ -35,12 +40,15 @@ const documents = async (cmd: Command): CmdReturn => {
     });
     // A view's filter, and the flags given beside it on top.
     const base = view ? viewOptions(view) : {};
-    const words = flags._.map(String).join(' ');
-    const page = await listDocuments(cmd, {
+    const given = flags._.map(String).join(' ').trim();
+    // Words that only say the type or the correspondent again narrow nothing further.
+    const words = [flags.type, flags.correspondent].some((flag) => flag && String(flag).trim().toLocaleLowerCase() === given.toLocaleLowerCase()) ? '' : given;
+    const options: ListOptions = {
       ...base,
-      ...(flags.inbox ? { inbox: true } : {}),
-      ...(flags.correspondent ? { correspondent: await labelSlugIfAny(cmd, CORRESPONDENT, flags.correspondent) } : {}),
-      ...(flags.type ? { documentType: await labelSlugIfAny(cmd, DOCUMENT_TYPE, flags.type) } : {}),
+      ...(flags.inbox ? { inbox: true, filed: false } : {}),
+      ...(flags.filed ? { filed: true, inbox: false } : {}),
+      ...(flags.correspondent ? { correspondent: await knownLabelSlug(cmd, CORRESPONDENT, flags.correspondent) } : {}),
+      ...(flags.type ? { documentType: await knownLabelSlug(cmd, DOCUMENT_TYPE, flags.type) } : {}),
       ...(flags.tag ? { tag: flags.tag } : {}),
       ...(flags.from ? { from: flags.from } : {}),
       ...(flags.to ? { to: flags.to } : {}),
@@ -49,7 +57,15 @@ const documents = async (cmd: Command): CmdReturn => {
       ...(flags.sort ? { sort: sortOf(String(flags.sort)) } : {}),
       after: flags.after || undefined,
       limit,
-    });
+    };
+    const page = await listDocuments(cmd, options);
+    // The paper meant may be of another type than the one guessed: a renewal is a notice, not a policy.
+    if (flags.type && words) {
+      const others = (await listDocuments(cmd, { ...options, documentType: undefined, limit: OTHERS_COUNTED })).documents
+        .filter((document) => document.documentType !== options.documentType);
+      const best = others.slice(0, OTHERS_NAMED).map(({ path, title, mimetype, documentType, documentDate }) => ({ path, title, mimetype, documentType, documentDate }));
+      if (others.length) page.otherTypes = { count: others.length, best };
+    }
     if (cmd.json) await cmd.writeJSON(page satisfies DocumentPage);
     else {
       const columns = view?.columns ?? [];
@@ -57,6 +73,7 @@ const documents = async (cmd: Command): CmdReturn => {
         const shown = columns.map((slug) => document.fields?.[slug] === undefined ? '-' : formatValue(document.fields[slug]));
         await cmd.writeLn([document.documentDate ?? '          ', document.title, ...shown, document.path].join('  '));
       }
+      if (page.otherTypes) await cmd.writeLn(`${page.otherTypes.count} more of other types: documents ${shq(words)}`);
       if (page.next) await cmd.writeLn(`more: documents --after ${page.next}`);
     }
     return 0;
@@ -69,12 +86,17 @@ documents.spec = {
   name: 'documents',
   effect: 'read' as const,
   description:
-    "List the documents in /archive/documents: what waits in the inbox, or the library by date or a field, narrowed by fields' values and found by words, or as a saved view shows them",
-  args: [{ name: 'words', type: 'string' as const, description: 'words its title, file name or note holds, or its text is about; the best first' }],
+    "List the documents in /archive/documents, those filed and those waiting in the inbox, by date or a field, narrowed by fields' values and found by words, or as a saved view shows them",
+  args: [{
+    name: 'words',
+    type: 'string' as const,
+    description: 'words its title, file name or note holds, or its text is about, the best first; none to list by the flags alone',
+  }],
   flags: [
-    { name: 'inbox', type: 'bool' as const, description: 'the documents waiting in the inbox, the oldest first' },
-    { name: 'correspondent', type: 'string' as const, description: 'only those of this correspondent, by name or slug' },
-    { name: 'type', type: 'string' as const, description: 'only those of this type, by name or slug' },
+    { name: 'inbox', type: 'bool' as const, description: 'only those waiting in the inbox, the oldest first' },
+    { name: 'filed', type: 'bool' as const, description: 'only those filed, without what waits in the inbox' },
+    { name: 'correspondent', type: 'string' as const, description: 'only those of this correspondent, by name, a part of it or slug' },
+    { name: 'type', type: 'string' as const, description: 'only those of this type, by name, a part of it or slug: document-types lists them' },
     { name: 'tag', type: 'string' as const, description: 'only those with this tag' },
     { name: 'from', type: 'string' as const, description: 'only those dated on or after this day or month (YYYY-MM-DD, YYYY-MM)' },
     { name: 'to', type: 'string' as const, description: 'only those dated on or before this day or month' },
@@ -84,7 +106,7 @@ documents.spec = {
       description:
         'only those whose field compares so, again for each: due<2026-12-31, amount>=1000, paid=no; a date may be today, today+30 or today-7; a field alone, those that have it, !field those that do not',
     },
-    { name: 'sort', type: 'string' as const, description: "the library by date or a field's values, :asc or :desc (the default): due:asc" },
+    { name: 'sort', type: 'string' as const, description: "by date or a field's values, :asc or :desc (the default): due:asc" },
     { name: 'view', type: 'string' as const, description: 'as a saved view shows them, by its name or slug; the other flags narrow it further' },
     { name: 'limit', type: 'number' as const, description: 'how many to list, 50 unless said' },
     { name: 'after', type: 'string' as const, description: 'the next page, as the previous page answered it' },
@@ -93,10 +115,12 @@ documents.spec = {
     'documents --inbox',
     'documents --correspondent "Kowhai Energy" --from 2025',
     'documents electricity bill --type Invoice',
+    "documents 'home insurance renewal'",
     "documents --field 'due>=today' --field 'due<=today+30' --sort due:asc",
     'documents --view "Due this month"',
   ],
-  returns: 'documents (path, name, title, mimetype, inbox, correspondent, documentType, documentDate, tags, asn, note, fields, addedAt), and next when there are more.',
+  returns:
+    'documents (path, name, title, mimetype, inbox, correspondent, documentType, documentDate, tags, asn, note, fields, addedAt), next when there are more, and with --type and words, otherTypes: how many documents of other types the words find, and the best of them.',
 };
 
 export default documents;

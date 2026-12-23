@@ -31,10 +31,11 @@ const documentShow = async (cmd: Command): CmdReturn => {
 documentShow.spec = {
   name: 'document-show',
   effect: 'read' as const,
-  description: 'Say what is known about a document: its title, correspondent, type, date, tags, archive serial number and note',
+  description:
+    'Say what is known about a document: its title, correspondent, type, date, tags, archive serial number, note and fields, such as what it costs and when it is due or expires; document-text prints what it says',
   args: [{ name: 'document', type: 'path' as const, description: 'the document file' }],
   examples: ['document-show /archive/documents/inbox/scan.pdf'],
-  returns: 'The document: path, name, title, mimetype, inbox, correspondent, documentType, documentDate, tags, asn, note, addedAt.',
+  returns: 'The document: path, name, title, mimetype, inbox, correspondent, documentType, documentDate, tags, asn, note, fields, addedAt.',
 };
 
 export default documentShow;

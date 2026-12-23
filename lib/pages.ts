@@ -26,10 +26,10 @@ const SHEET_NAME = 'pages.avif';
 
 type Turn = 0 | 90 | 180 | 270;
 /** A page of the document, 1-based, and the degrees clockwise it is turned by. */
-export type PlannedPage = { page: number; turn: Turn };
+type PlannedPage = { page: number; turn: Turn };
 
 /** What is asked of a document's pages, each by its number, 1-based, in the document as it is. */
-export type PageChanges = {
+type PageChanges = {
   /** Degrees clockwise for a page, or for every page when none is named. */
   rotate?: { page?: number; degrees: number }[];
   remove?: number[];
