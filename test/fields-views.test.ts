@@ -14,19 +14,20 @@ const def = (slug: string, spec: Record<string, unknown>) => fieldOf(slug, `/arc
 const amount = def('amount', DEFAULT_FIELDS.amount);
 const due = def('due', DEFAULT_FIELDS.due);
 const expires = def('expires', DEFAULT_FIELDS.expires);
+const TODAY = '2026-11-29';
 
 Deno.test("a value is read as its field's kind", () => {
-  assertEquals(parseValue(amount, '1 250,00 kr'), { value: { amount: 1250, currency: 'SEK' } });
-  assertEquals(parseValue(amount, '96.40 GBP'), { value: { amount: 96.4, currency: 'GBP' } });
-  assertEquals(parseValue(amount, '96.4 GBP'), { value: { amount: 96.4, currency: 'GBP' } });
-  assertEquals(parseValue(amount, '1.250'), { value: { amount: 1250 } });
-  assertEquals(parseValue(def('price', { kind: 'money', currency: 'sek' }), '713'), { value: { amount: 713, currency: 'SEK' } });
-  assertEquals(parseValue(due, '2026-12-31'), { value: '2026-12-31' });
-  assertEquals(parseValue(due, 'today+30', '2026-11-29'), { value: '2026-12-29' });
-  assert('problem' in parseValue(due, '31/12'));
-  assertEquals(parseValue(def('paid', { kind: 'yesno' }), 'nej'), { value: false });
-  assertEquals(parseValue(def('cover', { kind: 'choice', options: ['Home', 'Car'] }), 'car'), { value: 'Car' });
-  assert('problem' in parseValue(def('cover', { kind: 'choice', options: ['Home', 'Car'] }), 'boat'));
+  assertEquals(parseValue(amount, '1 250,00 kr', TODAY), { value: { amount: 1250, currency: 'SEK' } });
+  assertEquals(parseValue(amount, '96.40 GBP', TODAY), { value: { amount: 96.4, currency: 'GBP' } });
+  assertEquals(parseValue(amount, '96.4 GBP', TODAY), { value: { amount: 96.4, currency: 'GBP' } });
+  assertEquals(parseValue(amount, '1.250', TODAY), { value: { amount: 1250 } });
+  assertEquals(parseValue(def('price', { kind: 'money', currency: 'sek' }), '713', TODAY), { value: { amount: 713, currency: 'SEK' } });
+  assertEquals(parseValue(due, '2026-12-31', TODAY), { value: '2026-12-31' });
+  assertEquals(parseValue(due, 'today+30', TODAY), { value: '2026-12-29' });
+  assert('problem' in parseValue(due, '31/12', TODAY));
+  assertEquals(parseValue(def('paid', { kind: 'yesno' }), 'nej', TODAY), { value: false });
+  assertEquals(parseValue(def('cover', { kind: 'choice', options: ['Home', 'Car'] }), 'car', TODAY), { value: 'Car' });
+  assert('problem' in parseValue(def('cover', { kind: 'choice', options: ['Home', 'Car'] }), 'boat', TODAY));
   assertEquals(def('cover', { kind: 'choice' }).problem, 'a choice has its options');
   assertEquals(relativeDate('today-1', '2026-03-01'), '2026-02-28');
 });

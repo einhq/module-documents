@@ -19,7 +19,7 @@
  */
 import { basename, dirname } from '@std/path';
 import { parse, stringify } from '@std/yaml';
-import { type Command, shq } from '@ein/client';
+import { type Command, shq, systemDay } from '@ein/client';
 import type { DocumentView } from './api.ts';
 import { parseFilter, relativeDate } from './fields.ts';
 import { DocumentError, type ListOptions, readText, slugOf, VIEWS, writeText } from './store.ts';
@@ -119,7 +119,7 @@ export const findView = (views: DocumentView[], given: string): DocumentView | u
 };
 
 /** What a view asks of the library, as `listDocuments` takes it, today's dates put in. */
-export const viewOptions = (view: DocumentView, today = new Date().toISOString().slice(0, 10)): Omit<ListOptions, 'limit'> => {
+export const viewOptions = (view: DocumentView, today = systemDay()): Omit<ListOptions, 'limit'> => {
   if (view.problem) throw new DocumentError(`${view.name}: ${view.problem}`);
   const fields = (view.filter.fields ?? []).map((each) => {
     const filter = parseFilter(each);

@@ -18,7 +18,7 @@
  * Read with the caller's access: the text, the labels and the filed documents it may read.
  */
 import { basename } from '@std/path';
-import type { Command } from '@ein/client';
+import { type Command, systemDay } from '@ein/client';
 import type { DocumentLabel, DocumentSuggestions, SuggestedFieldValue, SuggestedValue } from './api.ts';
 import { readDate } from './dates.ts';
 import { formatValue, suggestField } from './fields.ts';
@@ -121,7 +121,7 @@ const bySimilar = async (cmd: Command, path: string): Promise<{ correspondent?: 
 };
 
 /** What the document at `path` suggests it is; nothing for a text not read yet. */
-export const suggestFor = async (cmd: Command, path: string, today = new Date().toISOString().slice(0, 10)): Promise<DocumentSuggestions> => {
+export const suggestFor = async (cmd: Command, path: string, today = systemDay()): Promise<DocumentSuggestions> => {
   const text = await extractedText(cmd, path);
   const suggested: DocumentSuggestions = { at: new Date().toISOString() };
   if (!text.trim()) return suggested;

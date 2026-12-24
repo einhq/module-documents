@@ -158,9 +158,10 @@ export const relativeDate = (text: string, today: string): string => {
 
 /**
  * The value `text` gives the field `def`; a document's path is the caller's to check. A money
- * value takes the field's currency when it names none.
+ * value takes the field's currency when it names none, and a date may be counted from `today`
+ * (`relativeDate`).
  */
-export const parseValue = (def: FieldDef, text: string, today = new Date().toISOString().slice(0, 10)): ParsedValue => {
+export const parseValue = (def: FieldDef, text: string, today: string): ParsedValue => {
   const given = text.trim();
   switch (def.kind) {
     case 'number': {
@@ -237,7 +238,7 @@ export const fieldSlugOf = (name: string): string =>
   name.toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60) || 'field';
 
 /** The attr a filter on `def` compares, and the value it compares with; a problem with the value given. */
-export const filterTerm = (def: FieldDef, filter: FieldFilter, today?: string): { ref: { path: string[] }; value?: string | number | boolean } | { problem: string } => {
+export const filterTerm = (def: FieldDef, filter: FieldFilter, today: string): { ref: { path: string[] }; value?: string | number | boolean } | { problem: string } => {
   const ref = { path: fieldPath(def) };
   if (filter.value === undefined) return { ref };
   if (def.kind === 'document' || def.kind === 'text') return { ref, value: filter.value };

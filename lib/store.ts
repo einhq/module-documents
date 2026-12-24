@@ -17,7 +17,7 @@
  */
 import { basename, dirname, resolve } from '@std/path';
 import { parse, stringify } from '@std/yaml';
-import { ADMIN_ACCESS, type AttrCondition, type Command, PROCESSING_ATTR, UNLISTED_ATTR } from '@ein/client';
+import { ADMIN_ACCESS, type AttrCondition, type Command, PROCESSING_ATTR, systemDay, UNLISTED_ATTR } from '@ein/client';
 import type { DocumentCard, DocumentLabel, DocumentPage, DocumentSuggestions, DocumentTag, FiledDocument } from './api.ts';
 import { DEFAULT_FIELDS, type FieldDef, type FieldFilter, fieldOf, fieldPath, fieldSlugOf, type FieldValue, filterTerm, offeredFor, parseValue, sortKeyOf } from './fields.ts';
 import { ruleOf } from './rules.ts';
@@ -401,6 +401,7 @@ export const describeDocument = async (cmd: Command, path: string, fields: Docum
     const defs = await listFields(cmd);
     const node = await cmd.sys.vfs.get<DocumentAttrs>(cmd.access, path);
     const values: Record<string, FieldValue> = { ...(node.attrs.fields ?? {}) };
+    const today = systemDay();
     for (const [given, text] of Object.entries(fields.values)) {
       const def = findField(defs, given);
       if (!def) throw new DocumentError(`no field ${given}: ${defs.map((each) => each.slug).join(', ') || 'none is defined'}; define one with document-field`);
@@ -408,7 +409,7 @@ export const describeDocument = async (cmd: Command, path: string, fields: Docum
         delete values[def.slug];
         continue;
       }
-      const parsed = parseValue(def, text);
+      const parsed = parseValue(def, text, today);
       if ('problem' in parsed) throw new DocumentError(parsed.problem);
       if (def.kind === 'document') {
         const target = resolve(cmd.cwd, String(parsed.value));
@@ -519,14 +520,16 @@ export type ListOptions = {
 
 /** The `where` of a listing's filters. */
 /** The `where` of filters on fields, by their definitions. */
-const fieldWhere = (filters: FieldFilter[], defs: FieldDef[]): AttrCondition[] =>
-  filters.map((filter) => {
+const fieldWhere = (filters: FieldFilter[], defs: FieldDef[]): AttrCondition[] => {
+  const today = systemDay();
+  return filters.map((filter) => {
     const def = findField(defs, filter.field);
     if (!def) throw new DocumentError(`no field ${filter.field}: ${defs.map((each) => each.slug).join(', ') || 'none is defined'}`);
-    const term = filterTerm(def, filter);
+    const term = filterTerm(def, filter, today);
     if ('problem' in term) throw new DocumentError(term.problem);
     return { ref: term.ref, op: filter.op, ...(term.value !== undefined ? { value: term.value } : {}) } as AttrCondition;
   });
+};
 
 const filtersOf = (options: ListOptions) => [
   ...(options.correspondent ? [{ ref: 'correspondent', op: 'eq' as const, value: options.correspondent }] : []),
