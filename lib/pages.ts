@@ -258,7 +258,7 @@ export const showPages = async (cmd: Command, path: string): Promise<DocumentPag
   const of = node.attrs.sha256 as string | undefined;
   const sheetPath = `${path}/${SHEET_NAME}`;
   const there = await cmd.sys.vfs.get<SheetAttrs>(cmd.access, sheetPath).catch(() => undefined);
-  if (there?.attrs.pageSheet && there.attrs.pageSheet.of === of) {
+  if (there?.attrs.pageSheet && there.attrs.pageSheet.of === of && Number(there.attrs.size ?? 0) > 0) {
     const { count, of: _of, ...sheet } = there.attrs.pageSheet;
     return { path, count, sheet: { path: sheetPath, ...sheet } };
   }

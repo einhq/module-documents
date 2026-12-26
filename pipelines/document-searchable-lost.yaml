@@ -1,0 +1,25 @@
+name: document-searchable-lost
+description: Have a document's searchable PDF made again when its bytes were lost
+
+# The copy is on the volatile tier, where core's `volatile-check` finds the files whose bytes are
+# gone, empties them and marks them `lostAt`, and again each week while they are gone: that update is
+# the trigger. The document is stamped
+# `searchableAt`, which passes document-searchable by, so the stamp is taken off, and that update
+# starts it.
+trigger:
+  event: updated
+  nodeType: file
+  wants: renditions
+  allowDerived: true
+  match:
+    nodePath: '/archive/documents/**/searchable.pdf'
+  filter: JSON_OUTPUT=1 attrs "$NODE_PATH" | jq -e .lostAt > /dev/null
+
+steps:
+  reopen:
+    command: attrs -d searchableAt "$(dirname $NODE_PATH)" > /dev/null
+    description: Take the document's stamp off
+
+options:
+  maxAttempts: 3
+  priority: 0

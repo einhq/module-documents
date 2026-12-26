@@ -50,6 +50,19 @@ Deno.test({ name: 'searchable copies', sanitizeResources: false, sanitizeOps: fa
       assertEquals(sent.file.mimetype, 'application/pdf');
     });
 
+    await t.step('a lost copy is made again, and goes when there is none to make', async () => {
+      const lose = (path: string) => vfs.update(ADMIN_ACCESS, path, { attrs: { size: 0, sha256: null, lostAt: '2026-12-01T10:00:00Z' } });
+      await lose(`${INBOX}/scan.pdf/searchable.pdf`);
+      await run(`${INBOX}/scan.pdf`);
+      const { attrs } = await vfs.get(ADMIN_ACCESS, `${INBOX}/scan.pdf/searchable.pdf`);
+      assertEquals([attrs.size, attrs.lostAt], [19, undefined]);
+
+      await admin.execString(`mkfile ${INBOX}/letter.pdf/searchable.pdf`);
+      await lose(`${INBOX}/letter.pdf/searchable.pdf`);
+      await run(`${INBOX}/letter.pdf`);
+      assertEquals(await vfs.exists(ADMIN_ACCESS, `${INBOX}/letter.pdf/searchable.pdf`), false);
+    });
+
     await t.step('a PDF with its own text is stamped and left without a copy', async () => {
       const [made] = await run(`${INBOX}/letter.pdf`);
       assertEquals([made.copy, made.read], [undefined, 0]);

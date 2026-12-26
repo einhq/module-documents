@@ -36,7 +36,11 @@ export const makeSearchable = async (cmd: Command, path: string): Promise<Search
       throw error;
     }
     const final = `${path}/${SEARCHABLE_NAME}`;
-    if (made.written) {
+    if (!made.written) {
+      // An earlier copy whose bytes were lost, and which is not made any more.
+      const old = await cmd.sys.vfs.get(cmd.access, final).catch(() => undefined);
+      if (old?.attrs.lostAt) await cmd.sys.vfs.unlink(cmd.access, final, path, { recursive: true });
+    } else {
       const stat = await cmd.sys.vfs.statX(cmd.access, temp) as { size?: number; sha256?: string };
       if (!(Number(stat.size) > 0)) throw new Error('document.searchable wrote no bytes');
       await cmd.sys.vfs.update(cmd.access, temp, { attrs: { size: stat.size, sha256: stat.sha256, mimetype: 'application/pdf' } });
