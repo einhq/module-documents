@@ -5,6 +5,7 @@
 // exports of the modules it lists in dependencies. Change mod.json and re-run the task.
 {
   "imports": {
+    "@documents/access": "./lib/access.ts",
     "@documents/api": "./lib/api.ts",
     "@documents/dates": "./lib/dates.ts",
     "@documents/fields": "./lib/fields.ts",

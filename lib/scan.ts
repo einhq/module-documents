@@ -16,7 +16,7 @@
 import { basename, dirname } from '@std/path';
 import { type Command, shq } from '@ein/client';
 import { documentScan, EmsNotServedError } from '@ems/client';
-import { giveAccess, MAKERS_ALONE } from './access.ts';
+import { giveAccess, linksOf, MAKERS_ALONE, moveLinks, WORDS_KEPT } from './access.ts';
 import type { ScannedDocument, ScannedPage } from './api.ts';
 
 /** The inbox; `store.ts` names it too, and imports this file. */
@@ -53,8 +53,8 @@ export const DESCRIBED = ['title', 'correspondent', 'documentType', 'documentDat
  * One PDF of the photos `pictures`, a page each in their order, written to `target` (a name taken
  * by another file gets a number), read by those who read all the photos. The document made of some of
  * them before, while it is still where it was made and its pages are as they were made, is replaced,
- * its name, its access and what was said about it kept. Each photo is stamped with the
- * document, and the document with its photos.
+ * its name, its access, its share links and what was said about it kept. Each photo is stamped with the
+ * document, and the document with its photos. A share link of a photo opens the photo and not the document.
  */
 export const scanPictures = async (cmd: Command, pictures: string[], target: string): Promise<ScannedDocument> => {
   const nodes = await Promise.all(pictures.map((path) => cmd.sys.vfs.get<PictureAttrs>(cmd.access, path)));
@@ -84,9 +84,19 @@ export const scanPictures = async (cmd: Command, pictures: string[], target: str
     if (!(Number(stat.size) > 0)) throw new Error('document.scan wrote no bytes');
     const kept = before ? Object.fromEntries(DESCRIBED.filter((key) => before.attrs[key] !== undefined).map((key) => [key, before.attrs[key]])) : {};
     await giveAccess(cmd, temp, before ? [before] : nodes);
-    if (before) await cmd.sys.vfs.unlink(cmd.access, madeInto!, dir, { recursive: true });
+    if (before) {
+      await moveLinks(cmd, madeInto!, temp);
+      try {
+        await cmd.sys.vfs.unlink(cmd.access, madeInto!, dir, { recursive: true });
+      } catch (error) {
+        await moveLinks(cmd, temp, madeInto!);
+        throw error;
+      }
+    }
     const name = before ? basename(madeInto!) : await freeName(cmd, dir, basename(target));
-    await cmd.sys.vfs.update(cmd.access, temp, { attrs: { ...kept, name, size: stat.size, sha256: stat.sha256, mimetype: 'application/pdf', scannedFrom: pictures } });
+    await cmd.sys.vfs.update(cmd.access, temp, {
+      attrs: { ...kept, name, size: stat.size, sha256: stat.sha256, mimetype: 'application/pdf', scannedFrom: pictures, ...WORDS_KEPT },
+    });
     await cmd.sys.vfs.rename(cmd.access, dir, tempName, dir, name, { failIfExists: true });
     const path = `${dir}/${name}`;
     for (const picture of pictures) await cmd.sys.vfs.update(cmd.access, picture, { attrs: { scannedInto: path } });
@@ -160,20 +170,24 @@ const inboxUnit = async (cmd: Command, path: string): Promise<InboxUnit> => {
 /**
  * Put the photos a filed document was made of in the trash, those still in the inbox and made
  * into it, and the inbox folder they were in when it is left empty. `from` is where the document
- * lay when the photos were stamped with it.
+ * lay when the photos were stamped with it. Answers how many share links opened a photo that went,
+ * and open nothing now.
  */
-export const discardPictures = async (cmd: Command, from: string, pictures: string[]): Promise<void> => {
+export const discardPictures = async (cmd: Command, from: string, pictures: string[]): Promise<number> => {
   const ours: string[] = [];
   for (const picture of pictures) {
     if (!picture.startsWith(`${INBOX}/`)) continue;
     const node = await cmd.sys.vfs.get<PictureAttrs>(cmd.access, picture).catch(() => undefined);
     if (node?.attrs.scannedInto === from) ours.push(picture);
   }
-  if (ours.length === 0) return;
+  if (ours.length === 0) return 0;
+  const links = (await Promise.all(ours.map((picture) => linksOf(cmd, picture)))).flat();
   const put = await cmd.execute(`trash put ${ours.map(shq).join(' ')}`);
   if (put.code !== 0) throw new Error(`the photos it was made of could not go to the trash: ${put.stderr.trim()}`);
+  for (const { id, path } of links) await cmd.writeError(`the link ${id} no longer opens the photo ${path}, which is in the trash\n`);
   for (const folder of new Set(ours.map(dirname))) {
     if (folder === INBOX) continue;
     if ((await cmd.sys.vfs.children(cmd.access, folder)).length === 0) await cmd.sys.vfs.unlink(cmd.access, folder, INBOX).catch(() => false);
   }
+  return links.length;
 };

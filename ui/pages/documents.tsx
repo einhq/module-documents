@@ -24,14 +24,17 @@ import {
 } from '@mantine/core';
 import { useSignals } from '@preact/signals-react/runtime';
 import { useDebouncedValue } from '@mantine/hooks';
-import { EmptyState, ListFilterInput, PageBar, PageLoader, TablerIcon } from '@ein/ui/components';
+import { EmptyState, ListFilterInput, PageBar, TablerIcon } from '@ein/ui/components';
 import { useCommand, useLoadMoreSentinel, usePhone, useUrlParam } from '@ein/ui/hooks';
-import { bumpDerivativeVersion, displayUrl, documentViewUrl, fileUrl, formatDate, shq, versionedUrl } from '@ein/ui/lib';
-import { addToQueue, execCommand, mayWrite, notify } from '@ein/ui/signals';
+import { bumpDerivativeVersion, fileUrl, formatDate, shq } from '@ein/ui/lib';
+import { addToQueue, execCommand, heldLinks, mayWrite, notify } from '@ein/ui/signals';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { DocumentCard, DocumentFieldDef, DocumentLabel, DocumentPage, DocumentTag, DocumentView, FiledDocument, SuggestedValue } from '../../lib/api.ts';
+import type { DocumentCard, DocumentFieldDef, DocumentLabel, DocumentPage, DocumentTag, DocumentView as SavedView, FiledDocument, SuggestedValue } from '../../lib/api.ts';
 import { formatValue, offeredFor } from '../../lib/fields.ts';
+import { DocumentView } from '../components/DocumentView.tsx';
 import { PageStrip } from '../components/PageStrip.tsx';
+import { LINK_LEFT, PHOTO_LINK_LEFT } from '../lib/link-left.ts';
+import { SharedDocument } from '../components/SharedDocument.tsx';
 
 /** The page fills the window under the header, its own bar on top. */
 export const handle = { fullBleed: true, title: 'Documents', pattern: 'mixed' };
@@ -128,7 +131,7 @@ function SaveView({ opened, onClose, filters, fields, onSaved }: {
   /** The `document-view` flags of the filters on screen. */
   filters: string[];
   fields: DocumentFieldDef[];
-  onSaved: (view: DocumentView) => void;
+  onSaved: (view: SavedView) => void;
 }) {
   const [name, setName] = useState('');
   const [mine, setMine] = useState(false);
@@ -138,7 +141,7 @@ function SaveView({ opened, onClose, filters, fields, onSaved }: {
   const [busy, setBusy] = useState(false);
   const save = async () => {
     setBusy(true);
-    const view = await run<DocumentView>(
+    const view = await run<SavedView>(
       [
         `document-view ${shq(name.trim())}`,
         ...filters,
@@ -204,7 +207,7 @@ function DocumentList({ view, onView, selected, onOpen, refreshed, correspondent
   const [type, setType] = useUrlParam('type');
   const [tag, setTag] = useUrlParam('tag');
   const [saved, setSaved] = useUrlParam('saved');
-  const views = useCommand<DocumentView[]>('document-views');
+  const views = useCommand<SavedView[]>('document-views');
   const [saving, setSaving] = useState(false);
   const current = views.data?.find((each) => each.slug === saved);
   const columns = (current?.columns ?? []).map((slug) => fields.find((field) => field.slug === slug)).filter((field): field is DocumentFieldDef => Boolean(field));
@@ -216,7 +219,7 @@ function DocumentList({ view, onView, selected, onOpen, refreshed, correspondent
   ].filter(Boolean);
   const pin = async (pinned: boolean) => {
     if (!current) return;
-    if (await run<DocumentView>(`document-view ${shq(current.slug)} ${pinned ? '--pin' : '--unpin'}`)) {
+    if (await run<SavedView>(`document-view ${shq(current.slug)} ${pinned ? '--pin' : '--unpin'}`)) {
       void views.refetch();
       notify({ message: pinned ? 'In your sidebar' : 'Out of your sidebar', color: 'green' });
     }
@@ -366,100 +369,6 @@ function DocumentList({ view, onView, selected, onOpen, refreshed, correspondent
   );
 }
 
-/**
- * The document itself: a PDF in the browser's own reader, or the PDF a Word, OpenDocument or RTF
- * file was made into; a picture as its largest rendition; text as text. On a phone, whose browser
- * may not show a PDF inside a page, its first page and a button that opens it.
- */
-function DocumentView({ document, compact }: { document: DocumentCard; compact: boolean }) {
-  const mimetype = document.mimetype ?? '';
-  const [pdf, setPdf] = useState<string | null | undefined>(undefined);
-  const [text, setText] = useState<string | null>(null);
-  const [broken, setBroken] = useState(false);
-  const [picture, setPicture] = useState(0);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    setPdf(undefined);
-    setText(null);
-    setBroken(false);
-    setPicture(0);
-    // A scan's or a picture's searchable copy, whose text can be selected, before the original.
-    const url = document.searchable ? fileUrl(document.searchable) : documentViewUrl(document.path, mimetype, true);
-    if (url) {
-      // The original and its searchable copy are there; a converted PDF exists only once the media pipeline made it.
-      const there = url === fileUrl(document.path) || (document.searchable !== undefined && url === fileUrl(document.searchable));
-      const shown = versionedUrl(url, document);
-      if (there) setPdf(shown);
-      else void fetch(shown, { method: 'HEAD', signal: controller.signal }).then((response) => setPdf(response.ok ? shown : null), () => {});
-    } else {
-      setPdf(null);
-      if (mimetype.startsWith('text/')) {
-        void fetch(fileUrl(document.path), { headers: { Range: 'bytes=0-262143' }, signal: controller.signal })
-          .then((response) => response.ok ? response.text() : '')
-          .then(setText, () => {});
-      }
-    }
-    return () => controller.abort();
-  }, [document.path, document.version, document.searchable, mimetype]);
-
-  const firstPage = (
-    <img
-      src={versionedUrl(displayUrl(document.path, 'document', true), document)}
-      alt={document.title}
-      onError={() => setBroken(true)}
-      style={{ maxWidth: '100%', maxHeight: '60vh', background: 'white', display: broken ? 'none' : undefined }}
-    />
-  );
-
-  if (pdf === undefined) return <PageLoader />;
-  if (pdf && compact) {
-    return (
-      <Stack align='center' p='md'>
-        {firstPage}
-        <Button component='a' href={pdf} target='_blank' rel='noopener' variant='light' leftSection={<TablerIcon name='file-text' size={16} />}>Open the document</Button>
-      </Stack>
-    );
-  }
-  if (pdf) return <Box component='iframe' src={pdf} title={document.title} style={{ width: '100%', height: '100%', border: 0, background: 'white' }} />;
-  if (mimetype.startsWith('image/') && picture < 2) {
-    // Its largest rendition, else the file itself while there is none yet; a HEIC the browser cannot show is neither.
-    return (
-      <Center h='100%' p='md'>
-        <img
-          key={picture}
-          src={picture === 0
-            ? displayUrl(document.path, 'photo', true, document.width && document.height ? { width: document.width, height: document.height } : undefined)
-            : fileUrl(document.path)}
-          alt={document.title}
-          onError={() => setPicture((tried) => tried + 1)}
-          style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }}
-        />
-      </Center>
-    );
-  }
-  if (text !== null) {
-    return (
-      <Box
-        component='pre'
-        p='lg'
-        m={0}
-        style={{ height: '100%', overflow: 'auto', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fontSize: 'var(--mantine-font-size-sm)' }}
-      >
-        {text}
-      </Box>
-    );
-  }
-  return (
-    <Stack align='center' justify='center' h='100%' p='md'>
-      {!broken && firstPage}
-      {broken && <TablerIcon name='file' size={48} color='var(--mrx-text-tertiary)' />}
-      <Text size='sm' c='dimmed'>This document cannot be shown here.</Text>
-      <Button component='a' href={fileUrl(document.path)} download={document.name} variant='light' leftSection={<TablerIcon name='download' size={16} />}>Download</Button>
-    </Stack>
-  );
-}
-
 type Draft = { title: string; correspondent: string; type: string; date: string; tags: string[]; asn: string; note: string; values: Record<string, string> };
 
 /** What its text suggests for a field the document has no value of yet. */
@@ -569,6 +478,8 @@ function DocumentForm({ document, correspondents, types, tags, fields, onSaved }
     if (saved && (file || !saved.inbox)) {
       const filed = await run<FiledDocument[]>(`document-file ${shq(saved.path)}`);
       path = filed?.[0]?.path;
+      if (filed?.[0]?.linksLeft) notify({ message: LINK_LEFT, color: 'yellow' });
+      if (filed?.[0]?.photoLinksLeft) notify({ message: PHOTO_LINK_LEFT, color: 'yellow' });
     }
     setBusy(null);
     if (path) onSaved(path, file);
@@ -710,9 +621,17 @@ function DocumentDetail({ document, compact, pages, side }: { document: Document
  * `/documents`: the inbox of what was just scanned, uploaded or downloaded, and the library of
  * what has been filed, as a list beside the open document and what is known about it. Files
  * dropped on the page, or picked with Upload, go to the inbox. `?document=` opens one, as a
- * search hit or a link to a file under /archive/documents does.
+ * search hit or a link to a file under /archive/documents does. Someone who opened a document's share
+ * link sees that document alone.
  */
 export default function DocumentsPage() {
+  useSignals();
+  const shared = heldLinks.value.find((link) => link.path.startsWith('/archive/documents/'));
+  return shared ? <SharedDocument path={shared.path} /> : <HouseholdDocuments />;
+}
+
+/** The page for someone signed in: the list and the open document. */
+function HouseholdDocuments() {
   useSignals();
   const phone = usePhone();
   const [selected, setSelected] = useUrlParam('document');
@@ -833,6 +752,7 @@ export default function DocumentsPage() {
               },
             }
             : undefined,
+          access: shown && mayWrite.value ? shown.path : undefined,
           items: [
             canPage
               ? {

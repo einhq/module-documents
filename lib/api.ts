@@ -186,10 +186,32 @@ export type DocumentPages = {
   sheet?: PageSheet;
   /** The PDF as it was before the change: its entry in the caller's trash. */
   trashed?: string;
+  /** How many share links open the document no more, as whoever changed it may not move them. */
+  linksLeft?: number;
 };
 
 /** What `document-merge` made: the PDF, its page count, the documents in it, and their entry in the caller's trash. */
-export type MergedDocument = { path: string; count: number; from: string[]; trashed: string };
+export type MergedDocument = {
+  path: string;
+  count: number;
+  from: string[];
+  trashed: string;
+  /** How many share links open nothing more, as the photos they opened, which the documents were made of, went to the trash. */
+  photoLinksLeft?: number;
+};
+
+/**
+ * What `documents-repair` found open to whoever is not signed in: how many files and folders, how many
+ * documents told whoever has their share link what is said of them (`told`), and whether both are mended now.
+ */
+export type DocumentsRepairAnswer = { open: number; told: number; applied: boolean };
 
 /** What `document-file` did with a document. */
-export type FiledDocument = { from: string; path: string };
+export type FiledDocument = {
+  from: string;
+  path: string;
+  /** How many share links open it no more, as whoever filed it may not let them into its folder. */
+  linksLeft?: number;
+  /** How many share links open nothing more, as the photos they opened, which it was made of, went to the trash. */
+  photoLinksLeft?: number;
+};

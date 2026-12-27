@@ -1,0 +1,57 @@
+#!ts
+/**
+ * documents-repair — close the documents to whoever is not signed in.
+ *
+ * Up to 0.2.5 the inbox and the library's folders were made readable by everyone else, and what was
+ * put in them took that: someone who had opened any share link could read them. This takes reading
+ * and writing from everyone else throughout /archive/documents, and gives them to everyone with an
+ * account instead. Up to 0.2.6-dev.3 a document's share link let its visitor read what the household
+ * says of it, the note, tags and fields, by a command; this keeps them from it. It says what it would
+ * do; `--apply` does it.
+ * Run again, it finds only what is left. The module's setup runs it once.
+ */
+import { ADMIN_ACCESS, type CmdReturn, type Command } from '@ein/client';
+import { closeToOthers, keepElsewhere } from '@documents/access';
+import type { DocumentsRepairAnswer } from '@documents/api';
+import { DOCUMENTS_ROOT, ensureRoot, fail, isKeptPath } from '@documents/store';
+
+const documentsRepair = async (cmd: Command): CmdReturn => {
+  try {
+    const unknown = cmd.args.find((arg) => arg !== '--apply');
+    if (unknown) throw new Error(`unknown argument ${unknown}`);
+    const apply = cmd.args.includes('--apply');
+    if (apply) await ensureRoot(cmd);
+    const answer: DocumentsRepairAnswer = {
+      ...await closeToOthers(cmd, DOCUMENTS_ROOT, (await cmd.sys.vfs.get(ADMIN_ACCESS, DOCUMENTS_ROOT)).props.gid, apply, isKeptPath),
+      applied: apply,
+    };
+    answer.told += await keepElsewhere(cmd, apply);
+    if (cmd.interrupted) throw new Error('interrupted; run it again for the rest');
+    if (cmd.json) await cmd.writeJSON(answer satisfies DocumentsRepairAnswer);
+    else {
+      await cmd.writeLn(
+        `documents-repair: ${answer.open} file(s) and folder(s) ${apply ? 'closed to' : 'open to'} whoever is not signed in, ` +
+          `the note, tags and fields of ${answer.told} document(s) ${apply ? 'kept from' : 'not kept from'} whoever has a link to them${
+            apply || !(answer.open || answer.told) ? '' : '; run it with --apply to close and keep them'
+          }`,
+      );
+    }
+    return 0;
+  } catch (error) {
+    return await fail(cmd, 'documents-repair', error);
+  }
+};
+
+documentsRepair.spec = {
+  name: 'documents-repair',
+  effect: 'read' as const,
+  admin: true,
+  description:
+    'Find the documents and folders that someone who is not signed in could read, by way of any share link, and close them, and keep the note, tags and fields of every document from whoever has a link to it; everyone with an account reads them as before',
+  flags: [{ name: 'apply', writes: true, type: 'bool' as const, description: 'Close and keep them (default is to say how many there are)' }],
+  examples: ['documents-repair', 'documents-repair --apply'],
+  returns:
+    'open: how many files and folders were open to everyone, told: how many documents did not keep their note, tags and fields, and applied: whether both are mended now.',
+};
+
+export default documentsRepair;

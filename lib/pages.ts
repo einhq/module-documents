@@ -15,7 +15,7 @@
 import { basename, dirname } from '@std/path';
 import { type Command, type Node, NodeAlreadyExistsError, type NodeAttrs, shq, verifyAccess } from '@ein/client';
 import { documentAssemble, documentThumbnails, EmsNotServedError } from '@ems/client';
-import { giveAccess, MAKERS_ALONE } from './access.ts';
+import { giveAccess, MAKERS_ALONE, moveLinks, WORDS_KEPT } from './access.ts';
 import type { DocumentPages, MergedDocument, PageSheet } from './api.ts';
 import { DESCRIBED, discardPictures } from './scan.ts';
 import { discardRun, readPages } from './split.ts';
@@ -100,7 +100,9 @@ const toTrash = async (cmd: Command, paths: string[], label?: string): Promise<s
 
 /**
  * Put the pages `pages` of `sources` into a new PDF at `target`, with `attrs`, and the sources in the
- * trash: the sources go only once the new PDF is whole, and come back if it cannot take its name.
+ * trash: the sources go only once the new PDF is whole, and come back if it cannot take its name. The
+ * share links of a single source open the new PDF; those of several open nothing more, as each was
+ * for its own document alone.
  */
 const replaceWith = async (
   cmd: Command,
@@ -108,7 +110,7 @@ const replaceWith = async (
   pages: { document: number; page: number; turn: Turn }[],
   target: string,
   attrs: Record<string, unknown>,
-): Promise<{ count: number; trashed: string }> => {
+): Promise<{ count: number; trashed: string; linksLeft?: number }> => {
   const dir = dirname(target);
   const name = basename(target);
   const tempName = `${TEMP_PREFIX}${crypto.randomUUID()}.pdf`;
@@ -129,17 +131,27 @@ const replaceWith = async (
     }
     const stat = await cmd.sys.vfs.statX(cmd.access, temp) as { size?: number; sha256?: string };
     if (!(Number(stat.size) > 0)) throw new Error('document.assemble wrote no bytes');
-    await cmd.sys.vfs.update(cmd.access, temp, { attrs: { ...attrs, name, size: stat.size, sha256: stat.sha256 } });
+    await cmd.sys.vfs.update(cmd.access, temp, { attrs: { ...attrs, name, size: stat.size, sha256: stat.sha256, ...WORDS_KEPT } });
     await giveAccess(cmd, temp, sources.map((source) => source.node));
-    const trashed = await toTrash(cmd, sources.map((source) => source.path), sources.length > 1 ? `Merged into ${name}` : undefined);
+    const linked = sources.length === 1;
+    const linksLeft = linked ? await moveLinks(cmd, sources[0].path, temp) : 0;
+    let trashed: string;
+    try {
+      trashed = await toTrash(cmd, sources.map((source) => source.path), sources.length > 1 ? `Merged into ${name}` : undefined);
+    } catch (error) {
+      if (linked) await moveLinks(cmd, temp, sources[0].path);
+      throw error;
+    }
     try {
       await cmd.sys.vfs.rename(cmd.access, dir, tempName, dir, name, { failIfExists: true });
     } catch (error) {
-      await cmd.execute(`trash restore ${shq(trashed)}`);
+      const back = await cmd.execute(`JSON_OUTPUT=1 trash restore ${shq(trashed)}`);
+      // It comes back beside whatever took its name.
+      if (linked && back.code === 0) await moveLinks(cmd, temp, (JSON.parse(back.stdout) as { restored: { path: string }[] }).restored[0].path);
       if (error instanceof NodeAlreadyExistsError) throw new DocumentError(`${target} is there already`);
       throw error;
     }
-    return { count, trashed };
+    return { count, trashed, ...(linksLeft ? { linksLeft } : {}) };
   } finally {
     if (await cmd.sys.vfs.exists(cmd.access, temp).catch(() => false)) await cmd.sys.vfs.unlink(cmd.access, temp, dir, { recursive: true }).catch(() => false);
   }
@@ -177,9 +189,11 @@ export const mergeDescriptions = (documents: Record<string, unknown>[]): Record<
 /**
  * Settle the batch scans the merged `sources` were cut from, each kept until its parts are filed:
  * the first source's counts `target` among its parts in their place, when `target` waits in the inbox;
- * any other goes to the trash with its last part.
+ * any other goes to the trash with its last part. Answers how many share links opened a photo that
+ * went with one (`discardPictures`).
  */
-const settleRuns = async (cmd: Command, sources: { path: string; node: PdfNode }[], target: string, carried?: string): Promise<void> => {
+const settleRuns = async (cmd: Command, sources: { path: string; node: PdfNode }[], target: string, carried?: string): Promise<number> => {
+  let photoLinks = 0;
   const gone = new Set(sources.map((source) => source.path).filter((path) => path !== target));
   for (const run of new Set(sources.flatMap((source) => source.node.attrs.splitFrom ?? []))) {
     const node = await cmd.sys.vfs.get<{ splitInto?: string[] }>(cmd.access, run).catch(() => undefined);
@@ -189,10 +203,11 @@ const settleRuns = async (cmd: Command, sources: { path: string; node: PdfNode }
     else {
       // A part at `target` is the merged document now, which does not belong to this scan.
       if (parts.length) await cmd.sys.vfs.update(cmd.access, run, { attrs: { splitInto: parts } });
-      if (parts.length || !node.attrs.splitInto.includes(target)) await discardRun(cmd, run);
+      if (parts.length || !node.attrs.splitInto.includes(target)) photoLinks += await discardRun(cmd, run);
       else await toTrash(cmd, [run]);
     }
   }
+  return photoLinks;
 };
 
 /**
@@ -221,17 +236,18 @@ export const mergeDocuments = async (cmd: Command, paths: string[], target: stri
     ...(waits && photos.length ? { scannedFrom: photos } : {}),
     ...(run ? { splitFrom: run } : {}),
   });
+  let photoLinksLeft = 0;
   for (const { path, node } of sources) {
     if (!node.attrs.scannedFrom?.length) continue;
-    if (!waits) await discardPictures(cmd, path, node.attrs.scannedFrom);
+    if (!waits) photoLinksLeft += await discardPictures(cmd, path, node.attrs.scannedFrom);
     else {
       for (const photo of node.attrs.scannedFrom) {
         if (await cmd.sys.vfs.exists(cmd.access, photo).catch(() => false)) await cmd.sys.vfs.update(cmd.access, photo, { attrs: { scannedInto: target } });
       }
     }
   }
-  await settleRuns(cmd, sources, target, run);
-  return { path: target, count, from: paths, trashed };
+  photoLinksLeft += await settleRuns(cmd, sources, target, run);
+  return { path: target, count, from: paths, trashed, ...(photoLinksLeft ? { photoLinksLeft } : {}) };
 };
 
 /**

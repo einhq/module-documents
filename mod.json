@@ -1,9 +1,9 @@
 {
   "name": "documents",
-  "version": "0.2.5",
-  "description": "Household documents: an inbox for what was just scanned, uploaded or downloaded, and a library of letters, invoices, receipts, policies and the like, each with who sent it, what kind it is, its own date, tags, an archive serial number, a note and fields of its own such as an amount or a due date, filed into folders named after them, found by what their text is about, and kept in saved views for the sidebar and the dashboard",
+  "version": "0.2.6",
+  "description": "Household documents: an inbox for what was just scanned, uploaded or downloaded, and a library of letters, invoices, receipts, policies and the like, each with who sent it, what kind it is, its own date, tags, an archive serial number, a note and fields of its own such as an amount or a due date, filed into folders named after them, found by what their text is about, kept in saved views for the sidebar and the dashboard, and shown on Home when they fall due or run out",
   "license": "MIT",
-  "coreApi": "^0.16.35",
+  "coreApi": "^0.16.60",
   "dependencies": {
     "ems": "^0.15.2",
     "media": "^0.5.0"
@@ -12,6 +12,7 @@
     "./api": "./lib/api.ts"
   },
   "imports": {
+    "@documents/access": "./lib/access.ts",
     "@documents/api": "./lib/api.ts",
     "@documents/dates": "./lib/dates.ts",
     "@documents/fields": "./lib/fields.ts",
@@ -105,10 +106,33 @@
   "ui": {
     "routes": {
       "/documents": "ui/pages/documents.tsx",
-      "/cards/documents/view": "ui/cards/view.tsx"
+      "/cards/documents/view": "ui/cards/view.tsx",
+      "/events/document": "ui/pages/events-document.tsx"
     },
     "open": {
-      "/archive/documents/": "/documents?document={path}"
+      "/archive/documents/": {
+        "route": "/documents?document={path}",
+        "types": [
+          "file"
+        ]
+      },
+      "/archive/documents/correspondents/": false,
+      "/archive/documents/types/": false,
+      "/archive/documents/fields/": false,
+      "/archive/documents/views/": false
+    },
+    "shareLinks": {
+      "/archive/documents/": {
+        "shows": "node",
+        "noun": "document",
+        "types": [
+          "file"
+        ]
+      },
+      "/archive/documents/correspondents/": false,
+      "/archive/documents/types/": false,
+      "/archive/documents/fields/": false,
+      "/archive/documents/views/": false
     }
   }
 }

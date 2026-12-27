@@ -17,7 +17,8 @@
  */
 import { basename, dirname, resolve } from '@std/path';
 import { parse, stringify } from '@std/yaml';
-import { ADMIN_ACCESS, type AttrCondition, type Command, PROCESSING_ATTR, systemDay, UNLISTED_ATTR } from '@ein/client';
+import { ADMIN_ACCESS, type AttrCondition, type Command, isVisitor, PROCESSING_ATTR, systemDay, UNLISTED_ATTR } from '@ein/client';
+import { closeToOthers, moveLinks, WORDS_KEPT } from './access.ts';
 import type { DocumentCard, DocumentLabel, DocumentPage, DocumentSuggestions, DocumentTag, FiledDocument } from './api.ts';
 import { DEFAULT_FIELDS, type FieldDef, type FieldFilter, fieldOf, fieldPath, fieldSlugOf, type FieldValue, filterTerm, offeredFor, parseValue, sortKeyOf } from './fields.ts';
 import { ruleOf } from './rules.ts';
@@ -38,10 +39,13 @@ const DEFAULT_PATH = '{year}/{correspondent}';
 
 /** The processing the root wants: the documents' first pages and PDFs, and their text. */
 const ROOT_PROCESSING = ['renditions', 'text'];
-/** The household's folders: everyone signed in reads them, and the `users` group adds to them. */
-const SHARED_MODE = 0o775;
+/**
+ * The household's folders: the `users` group, everyone signed in, reads and adds to them, and what is
+ * put in one takes the same. Everyone else, whoever holds a share link among them, only passes through.
+ */
+const SHARED_MODE = 0o771;
 /** A correspondent's or a type's file: the household's to rename. */
-const LABEL_MODE = 0o664;
+const LABEL_MODE = 0o660;
 
 /** The attrs a document carries. */
 export type DocumentAttrs = {
@@ -107,6 +111,9 @@ const isDocumentDate = (value: string): boolean => {
 };
 
 const isFolder = (path: string) => HOUSEHOLD_FOLDERS.some((folder) => path === folder || path.startsWith(`${folder}/`));
+
+/** Whether what is said of the node at `path` is kept from whoever is not signed in: the root and what is in it, but for the household's folders. */
+export const isKeptPath = (path: string): boolean => path === DOCUMENTS_ROOT || isDocumentPath(path);
 
 /** Whether `path` is a document of the library: a file under the root, not a label's file nor a file's own metadata. */
 export const isDocumentPath = (path: string): boolean => path.startsWith(`${DOCUMENTS_ROOT}/`) && !isFolder(path) && !path.includes('/metadata/');
@@ -355,7 +362,10 @@ export const readDocument = async (cmd: Command, arg: string | undefined): Promi
     throw new DocumentError(`${path}: no such document`);
   }
   if (node.type !== 'file') throw new DocumentError(`${path}: not a file`);
-  return cardOf(path, node.attrs, bornOf(node.props));
+  const card = cardOf(path, node.attrs, bornOf(node.props));
+  if (!isVisitor(cmd.access)) return card;
+  const { name, title, mimetype, width, height, version, inbox, addedAt, searchable } = card;
+  return { path, name, title, mimetype, width, height, version, inbox, addedAt, searchable, tags: [] };
 };
 
 /** The highest archive serial number any document has. */
@@ -428,7 +438,7 @@ export const describeDocument = async (cmd: Command, path: string, fields: Docum
     attrs.fieldKeys = Object.keys(keys).length ? keys : null;
   }
   if (Object.keys(attrs).length === 0) throw new DocumentError('nothing to change');
-  await cmd.sys.vfs.update(cmd.access, path, { attrs });
+  await cmd.sys.vfs.update(cmd.access, path, { attrs: { ...attrs, ...WORDS_KEPT } });
   return readDocument(cmd, path);
 };
 
@@ -473,7 +483,14 @@ export const fileDocument = async (cmd: Command, path: string): Promise<FiledDoc
   });
   const target = folder ? `${DOCUMENTS_ROOT}/${folder}` : DOCUMENTS_ROOT;
   if (target === INBOX || isFolder(target)) throw new DocumentError(`CFG_DOCUMENTS_PATH would file ${path} into ${target}`);
-  if (dirname(path) === target) return { from: path, path };
+  /** Settle who reads the document where it is filed, `at`. */
+  const settle = async (at: string): Promise<FiledDocument> => {
+    // One put in the inbox with a mode of its own, by a move or over SFTP, may be anyone's to read.
+    await closeToOthers(cmd, at, (await cmd.sys.vfs.get(ADMIN_ACCESS, DOCUMENTS_ROOT)).props.gid, true, isKeptPath);
+    const linksLeft = await moveLinks(cmd, at, at);
+    return { from: path, path: at, ...(linksLeft ? { linksLeft } : {}) };
+  };
+  if (dirname(path) === target) return await settle(path);
   let parent = DOCUMENTS_ROOT;
   for (const part of folder ? folder.split('/') : []) {
     const next = `${parent}/${part}`;
@@ -489,15 +506,17 @@ export const fileDocument = async (cmd: Command, path: string): Promise<FiledDoc
   for (let n = 2; await cmd.sys.vfs.exists(cmd.access, `${target}/${free}`, { follow: false }); n++) free = `${stem} (${n})${ext}`;
   await cmd.sys.vfs.rename(cmd.access, dirname(path), name, target, free, { failIfExists: true });
   const filed = `${target}/${free}`;
+  const answer = await settle(filed);
+  let photoLinksLeft = 0;
   if (document.photos) {
-    await discardPictures(cmd, path, document.photos);
+    photoLinksLeft += await discardPictures(cmd, path, document.photos);
     await cmd.sys.vfs.update(cmd.access, filed, { attrs: { scannedFrom: null } });
   }
   if (document.splitFrom) {
     await cmd.sys.vfs.update(cmd.access, filed, { attrs: { splitFrom: null } });
-    await discardRun(cmd, document.splitFrom);
+    photoLinksLeft += await discardRun(cmd, document.splitFrom);
   }
-  return { from: path, path: filed };
+  return { ...answer, ...(photoLinksLeft ? { photoLinksLeft } : {}) };
 };
 
 export type ListOptions = {
@@ -542,7 +561,7 @@ const filtersOf = (options: ListOptions) => [
 
 /** How many documents the inbox lists at most: it is a queue to work through, not a library. */
 const INBOX_LIMIT = 1000;
-/** How many documents words are looked for among: those the filters leave, newest first. */
+/** How many documents one query reads at most where all it matches are wanted: to look for words among, or those a date field names. */
 const SEARCHED = 5000;
 
 /** How well a document's title, name or note holds `words`: all of one, its start, or somewhere in it. */
@@ -577,7 +596,10 @@ const searchCards = async (cmd: Command, cards: (DocumentCard & { id: string })[
     .map(({ card: { id: _id, ...card } }) => card);
 };
 
-/** Where a page of the library starts: among the dated documents or the undated after them, and after which. */
+/**
+ * Where a page of the library starts: among the dated documents or the undated after them, and after which.
+ * Percent-encoded in `next`, since a name or value may be outside what `btoa` takes.
+ */
 type Cursor = { undated?: true; after?: { value: string | null; id: string } };
 
 /**
@@ -597,7 +619,7 @@ export const listDocuments = async (cmd: Command, options: ListOptions): Promise
   let cursor: Cursor = {};
   if (options.after) {
     try {
-      cursor = JSON.parse(atob(options.after));
+      cursor = JSON.parse(decodeURIComponent(atob(options.after)));
     } catch {
       throw new DocumentError(`--after is not a page this command answered: '${options.after}'`);
     }
@@ -683,7 +705,42 @@ export const listDocuments = async (cmd: Command, options: ListOptions): Promise
     const last = rows[room - 1];
     next = rows.length > room && last ? { undated: true, after: { value: last.sortValue, id: last.id } } : undefined;
   }
-  return { documents: plain(page), ...(next ? { next: btoa(JSON.stringify(next)) } : {}) };
+  return { documents: plain(page), ...(next ? { next: btoa(encodeURIComponent(JSON.stringify(next))) } : {}) };
+};
+
+/** A document and the day one of its date fields names: a month's last day when only the month is known. */
+type DatedDocument = { day: string; card: DocumentCard };
+
+const lastDayOf = (month: string): string => new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5)), 0)).toISOString().slice(0, 10);
+
+/**
+ * The documents the caller can read whose field `slug` names a day from `from` to `to`, both
+ * YYYY-MM-DD, the earliest first. Those in the inbox count; a photo or a scan made into other
+ * documents does not.
+ */
+export const documentsDated = async (cmd: Command, slug: string, from: string, to: string): Promise<DatedDocument[]> => {
+  const ref = { path: ['fields', slug] };
+  const rows = await cmd.sys.vfs.query(cmd.access, {
+    types: ['file'],
+    within: DOCUMENTS_ROOT,
+    notWithin: HOUSEHOLD_FOLDERS,
+    where: [
+      // A month sorts before its days, so the month of `from` holds every value that may reach it.
+      { ref, op: 'gte', value: from.slice(0, 7) },
+      { ref, op: 'lte', value: to },
+      { ref: 'scannedInto', op: 'missing' },
+      { ref: 'splitInto', op: 'missing' },
+    ],
+    orderBy: { ref, dir: 'asc' },
+    limit: SEARCHED,
+  });
+  return rows.filter((row) => isDocumentPath(row.absPath)).flatMap((row) => {
+    const card = cardOf(row.absPath, row.node.attrs as DocumentAttrs, bornOf(row.node.props));
+    const value = card.fields?.[slug];
+    if (typeof value !== 'string' || !isDocumentDate(value)) return [];
+    const day = value.length === 7 ? lastDayOf(value) : value;
+    return day >= from && day <= to ? [{ day, card }] : [];
+  });
 };
 
 /** Say `error` on stderr as `name`'s failure, and answer the exit code for it. */

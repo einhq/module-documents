@@ -37,7 +37,8 @@ documentMerge.spec = {
   args: [{ name: 'documents', type: 'path' as const, description: 'the documents, PDFs, in order', variadic: true }],
   flags: [{ name: 'output', alias: 'o', type: 'string' as const, description: "the PDF to make; the first document's name by default" }],
   examples: ['document-merge contract-1.pdf contract-2.pdf -o contract.pdf', 'cd /archive/documents/inbox && document-merge "scan (1 of 3).pdf" "scan (2 of 3).pdf"'],
-  returns: 'The document made (path), its page count, the documents merged (from), and trashed, their entry in the trash.',
+  returns:
+    'The document made (path), its page count, the documents merged (from), trashed, their entry in the trash, and how many share links stopped working as the photos they opened went to the trash (photoLinksLeft).',
 };
 
 export default documentMerge;

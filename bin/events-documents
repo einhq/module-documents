@@ -1,0 +1,74 @@
+#!ts
+/**
+ * events-documents — for Home's events: the documents that fall due (their field `due`) or run out
+ * (`expires`) around a day, of those the reader can read, each drawn by `/events/document`.
+ */
+import type { CmdReturn, Command } from '@ein/client';
+import { collectUnknownFlags, parseArgs, reportUnknownFlags, systemDay } from '@ein/client';
+import type { EventEntry, Provided } from '@ein/api';
+import { formatValue, relativeDate } from '@documents/fields';
+import { documentsDated, fail } from '@documents/store';
+
+/** The date fields that say when something is to be done about a document, and the word for each. */
+const DATED = [{ slug: 'due', word: 'due' }, { slug: 'expires', word: 'expires' }];
+
+const eventsDocuments = async (cmd: Command): CmdReturn => {
+  const unknown: string[] = [];
+  const flags = parseArgs(cmd.args, { string: ['today', 'days-ahead', 'days-past', 'limit'], unknown: collectUnknownFlags(unknown) });
+  if (await reportUnknownFlags(cmd, unknown)) return 1;
+  const today = flags.today ?? systemDay();
+  const noDay = Number.isNaN(Date.parse(`${today}T00:00:00Z`)) || new Date(`${today}T00:00:00Z`).toISOString().slice(0, 10) !== today;
+  if (noDay) return await fail(cmd, 'events-documents', `--today must be YYYY-MM-DD, got '${today}'`);
+  const ahead = Number(flags['days-ahead'] ?? 30);
+  const past = Number(flags['days-past'] ?? 7);
+  const limit = Number(flags.limit ?? 16);
+  if (![ahead, past, limit].every((each) => Number.isInteger(each) && each >= 0)) {
+    return await fail(cmd, 'events-documents', '--days-ahead, --days-past and --limit are whole numbers, 0 or more');
+  }
+  try {
+    const from = relativeDate(`today-${past}`, today);
+    const to = relativeDate(`today+${ahead}`, today);
+    const entries: Provided<EventEntry>[] = [];
+    for (const { slug, word } of DATED) {
+      for (const { day, card } of await documentsDated(cmd, slug, from, to)) {
+        // What a bill is for stands beside when it is to be paid.
+        const amount = slug === 'due' && card.fields?.amount !== undefined ? formatValue(card.fields.amount) : '';
+        entries.push({
+          title: `${card.title} (${word}${amount ? ` ${amount}` : ''})`,
+          route: `/events/document?${new URLSearchParams({ document: card.path, title: card.title, what: word, ...(amount ? { amount } : {}) })}`,
+          path: card.path,
+          date: day,
+        });
+      }
+    }
+    // The nearest survive the limit, of two as near the one still to come.
+    const away = (entry: Provided<EventEntry>) => (Date.parse(entry.date) - Date.parse(today)) / 86_400_000;
+    const answer = entries
+      .sort((a, b) => Math.abs(away(a)) - Math.abs(away(b)) || away(b) - away(a))
+      .slice(0, limit)
+      .sort((a, b) => a.date.localeCompare(b.date));
+    if (cmd.json) await cmd.writeJSON(answer);
+    else for (const entry of answer) await cmd.writeLn(`${entry.date}  ${entry.title}`);
+    return 0;
+  } catch (error) {
+    return await fail(cmd, 'events-documents', error);
+  }
+};
+
+eventsDocuments.spec = {
+  name: 'events-documents',
+  effect: 'read' as const,
+  description: "Home's events from the documents: those you can read that fall due or run out around a day, by their Due and Expires fields",
+  args: [],
+  flags: [
+    { name: 'today', type: 'string' as const, description: "the day to look around, YYYY-MM-DD (default today in EiN's time zone)" },
+    { name: 'days-ahead', type: 'number' as const, description: 'how many days ahead (default 30)' },
+    { name: 'days-past', type: 'number' as const, description: 'how many days back (default 7)' },
+    { name: 'limit', type: 'number' as const, description: 'how many at most, the nearest first (default 16)' },
+  ],
+  examples: ['events-documents', 'events-documents --days-ahead 90', 'events --source documents'],
+  returns:
+    'The documents in date order: title, with what happens and a bill’s amount, path, date (a month’s last day when only the month is known) and the route that draws it.',
+};
+
+export default eventsDocuments;

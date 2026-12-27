@@ -27,7 +27,8 @@ documentFile.spec = {
   description: 'File documents into /archive/documents, each in the folder Where documents are filed (CFG_DOCUMENTS_PATH) makes of its date, correspondent and type',
   args: [{ name: 'documents', type: 'path' as const, description: 'the documents, from the inbox or filed already', variadic: true }],
   examples: ['document-file /archive/documents/inbox/scan.pdf', 'cd /archive/documents/inbox && document-file *.pdf'],
-  returns: 'Each document filed: from where, and its path now.',
+  returns:
+    'Each document filed: from where, its path now, and how many share links stopped working: to it (linksLeft), and to the photos it was made of, which go to the trash (photoLinksLeft).',
 };
 
 export default documentFile;

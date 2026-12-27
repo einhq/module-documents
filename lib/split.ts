@@ -18,7 +18,7 @@
 import { basename, dirname } from '@std/path';
 import { type Command, shq } from '@ein/client';
 import { type DocumentPageMarks, documentPages, documentSplit, EmsNotServedError } from '@ems/client';
-import { giveAccess, MAKERS_ALONE } from './access.ts';
+import { giveAccess, MAKERS_ALONE, WORDS_KEPT } from './access.ts';
 import { discardPictures } from './scan.ts';
 
 /** What parts a batch scan. */
@@ -141,11 +141,11 @@ export const cutParts = async (cmd: Command, path: string, parts: number[][]): P
       if (!(Number(stat.size) > 0)) throw new Error('document.split wrote no bytes');
       const name = await freeName(cmd, dir, `${stem} (${index + 1} of ${parts.length}).pdf`);
       await giveAccess(cmd, `${dir}/${temp}`, [run]);
-      await cmd.sys.vfs.update(cmd.access, `${dir}/${temp}`, { attrs: { name, size: stat.size, sha256: stat.sha256, splitFrom: path } });
+      await cmd.sys.vfs.update(cmd.access, `${dir}/${temp}`, { attrs: { name, size: stat.size, sha256: stat.sha256, splitFrom: path, ...WORDS_KEPT } });
       await cmd.sys.vfs.rename(cmd.access, dir, temp, dir, name, { failIfExists: true });
       made.push(`${dir}/${name}`);
     }
-    await cmd.sys.vfs.update(cmd.access, path, { attrs: { splitInto: made } });
+    await cmd.sys.vfs.update(cmd.access, path, { attrs: { splitInto: made, ...WORDS_KEPT } });
     return made;
   } finally {
     for (const temp of temps) {
@@ -156,16 +156,17 @@ export const cutParts = async (cmd: Command, path: string, parts: number[][]): P
 
 /**
  * Put the run a part was cut from in the trash once none of its parts is left where it was cut, and with
- * it what the run itself was made of: the photos, or the run it was a part of.
+ * it what the run itself was made of: the photos, or the run it was a part of. Answers how many share
+ * links opened a photo that went (`discardPictures`).
  */
-export const discardRun = async (cmd: Command, run: string): Promise<void> => {
+export const discardRun = async (cmd: Command, run: string): Promise<number> => {
   const node = await cmd.sys.vfs.get<{ splitInto?: string[]; splitFrom?: string; scannedFrom?: string[] }>(cmd.access, run).catch(() => undefined);
-  if (!node?.attrs.splitInto?.length) return;
+  if (!node?.attrs.splitInto?.length) return 0;
   for (const part of node.attrs.splitInto) {
-    if (await cmd.sys.vfs.exists(cmd.access, part, { follow: false })) return;
+    if (await cmd.sys.vfs.exists(cmd.access, part, { follow: false })) return 0;
   }
   const put = await cmd.execute(`trash put ${shq(run)}`);
   if (put.code !== 0) throw new Error(`the scan it was cut from could not go to the trash: ${put.stderr.trim()}`);
-  if (node.attrs.scannedFrom) await discardPictures(cmd, run, node.attrs.scannedFrom);
-  if (node.attrs.splitFrom) await discardRun(cmd, node.attrs.splitFrom);
+  const photoLinks = node.attrs.scannedFrom ? await discardPictures(cmd, run, node.attrs.scannedFrom) : 0;
+  return photoLinks + (node.attrs.splitFrom ? await discardRun(cmd, node.attrs.splitFrom) : 0);
 };

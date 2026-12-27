@@ -4,6 +4,7 @@ import { DragDropContext, Draggable, Droppable, type DropResult } from '@hello-p
 import { TablerIcon } from '@ein/ui/components';
 import { fileUrl, shq, versionedUrl } from '@ein/ui/lib';
 import { execCommand, notify } from '@ein/ui/signals';
+import { LINK_LEFT, PHOTO_LINK_LEFT } from '../lib/link-left.ts';
 import { type CSSProperties, useEffect, useState } from 'react';
 import type { DocumentCard, DocumentPage, DocumentPages, MergedDocument, PageSheet, SplitDocument } from '../../lib/api.ts';
 
@@ -72,6 +73,7 @@ function PickDocuments({ document, opened, onClose, onMerged }: {
     try {
       const made = await execCommand<MergedDocument>(`document-merge ${[document, ...picked].map((each) => shq(each.path)).join(' ')}`);
       notify({ message: `${made.from.length} documents are one now; as they were, they are in the trash`, color: 'green' });
+      if (made.photoLinksLeft) notify({ message: PHOTO_LINK_LEFT, color: 'yellow' });
       onClose();
       onMerged(made.path);
     } catch (error) {
@@ -200,7 +202,8 @@ export function PageStrip({ document, onClose, onChanged }: {
           left.length < pages.length ? `--delete ${pages.filter((each) => each.removed).map((each) => each.page).join(',')}` : '',
           reordered ? `--order ${left.map((each) => each.page).join(',')}` : '',
         ].filter(Boolean).join(' ');
-        await execCommand<DocumentPages>(`document-pages ${shq(path)} ${flags}`);
+        const changed = await execCommand<DocumentPages>(`document-pages ${shq(path)} ${flags}`);
+        if (changed.linksLeft) notify({ message: LINK_LEFT, color: 'yellow' });
         saved = true;
       }
       if (before.length) {

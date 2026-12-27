@@ -20,6 +20,7 @@
 import { basename } from '@std/path';
 import { type Command, systemDay } from '@ein/client';
 import type { DocumentLabel, DocumentSuggestions, SuggestedFieldValue, SuggestedValue } from './api.ts';
+import { WORDS_KEPT } from './access.ts';
 import { readDate } from './dates.ts';
 import { formatValue, suggestField } from './fields.ts';
 import { matchesRule, nameAt } from './rules.ts';
@@ -164,7 +165,7 @@ export const suggestionLines = (suggested: DocumentSuggestions | undefined): str
  * as the document's own, in the fields it has none of.
  */
 export const keepSuggestions = async (cmd: Command, path: string, suggested: DocumentSuggestions): Promise<void> => {
-  await cmd.sys.vfs.update(cmd.access, path, { attrs: { suggested, suggestedAt: suggested.at } });
+  await cmd.sys.vfs.update(cmd.access, path, { attrs: { suggested, suggestedAt: suggested.at, ...WORDS_KEPT } });
   if (cmd.env.CFG_DOCUMENTS_SUGGESTIONS !== 'apply') return;
   const document = await readDocument(cmd, path);
   const fields: DocumentFields = {};

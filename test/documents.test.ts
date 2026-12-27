@@ -226,6 +226,20 @@ const steps = async (t: Deno.TestContext, connect: Connect) => {
       assertEquals(titles(await anna.execJson<DocumentPage>('documents --inbox school')), ['notice from school']);
       await assertRejects(() => anna.execJson('documents --filed --inbox'));
     });
+
+    await t.step('a page may end on a file name with characters outside Latin-1', async () => {
+      // Undated documents are listed by name, so the name is what the next page starts after.
+      for (const name of ['Œuf – one.pdf', 'Œuf’s two.pdf']) await anna.execString(`echo paper > '${INBOX}/${name}'`);
+      const all = titles(await anna.execJson<DocumentPage>('documents --limit 100'));
+      const paged: string[] = [];
+      let after = '';
+      do {
+        const page: DocumentPage = await anna.execJson(`documents --limit 1${after}`);
+        paged.push(...titles(page));
+        after = page.next ? ` --after '${page.next}'` : '';
+      } while (after);
+      assertEquals(paged, all);
+    });
   } finally {
     for (const client of clients) client.close();
   }
