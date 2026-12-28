@@ -21,6 +21,7 @@ import {
   NodeNotFoundError,
   type NodeProps,
   shq,
+  USERS_GID,
   VISITOR_ATTRS_ATTR,
 } from '@ein/client';
 import type { ShareLink } from '@ein/api';
@@ -120,41 +121,107 @@ const readingLinks = (acl?: AccessList | null): AccessList => (acl ?? []).filter
 
 /**
  * The access `props` with everyone else's reading and writing taken away: what they had is given to
- * the group `everyone`, which everyone with an account is in, and `links`, the share links that open
+ * the group `users`, which everyone with an account is in, and `links`, the share links that open
  * the folder or document the node is in, are let in beside those it has. Undefined when everyone else has neither.
  */
-const closed = ({ mode, gid, ...own }: Owned, everyone: number, links: AccessList): Pick<Owned, 'mode' | 'acl'> | undefined => {
+const closed = ({ mode, gid, ...own }: Owned, links: AccessList): Pick<Owned, 'mode' | 'acl'> | undefined => {
   if (!(mode & OTHERS)) return undefined;
   const acl = own.acl ?? [];
   const had = mode & 0o007;
   let list = [...acl, ...links.filter((link) => !acl.some((entry) => entry.uid === link.uid))];
-  if (gid !== everyone) {
-    list = list.some((entry) => entry.gid === everyone)
-      ? list.map((entry) => entry.gid === everyone ? { ...entry, mode: entry.mode | had } : entry)
-      : [...list, { gid: everyone, mode: had }];
+  if (gid !== USERS_GID) {
+    list = list.some((entry) => entry.gid === USERS_GID)
+      ? list.map((entry) => entry.gid === USERS_GID ? { ...entry, mode: entry.mode | had } : entry)
+      : [...list, { gid: USERS_GID, mode: had }];
   }
-  return { mode: (gid === everyone ? mode | had << 3 : mode) & ~OTHERS, ...(list.length ? { acl: list } : {}) };
+  return { mode: (gid === USERS_GID ? mode | had << 3 : mode) & ~OTHERS, ...(list.length ? { acl: list } : {}) };
 };
 
-/** How many nodes everyone else could read or write, and how many documents told a link's visitor what is said of them. */
-type Closed = { open: number; told: number };
+/** The attrs that say what a file's bytes are, which whoever reads them is told whatever the file keeps from them. */
+const FILE_ATTRS = [
+  ...['name', 'mimetype', 'size', 'sha256', 'writtenAt', 'lostAt', 'immutable', 'frozen', 'sourceId', 'shown'],
+  ...['takenAt', 'takenAtUtc', 'takenAtManual', 'width', 'height', 'duration'],
+];
+
+/** Whether anything is said in `attrs` that a link's visitor is not to read. */
+const says = (attrs: Node['attrs']): boolean => Object.keys(attrs).some((name) => name !== VISITOR_ATTRS_ATTR && !FILE_ATTRS.includes(name) && !LINK_SHOWS.includes(name));
+
+/** What could not be mended, or looked through: how much there is, and the first of it. */
+type Left = { left: number; why?: string };
+
+/** How many nodes everyone else could read or write, how many documents told a link's visitor what is said of them, and what is left so. */
+type Closed = Left & { open: number; told: number };
+
+/** Count the node at `path` in `answer` as left as it is for `reason`; one removed meanwhile is open to nobody. */
+const leave = (answer: Left, path: string, reason: unknown): void => {
+  if (reason instanceof NodeNotFoundError) return;
+  answer.left++;
+  answer.why ??= `${path}: ${reason instanceof Error ? reason.message : reason}`;
+};
 
 /**
  * Take reading and writing from everyone else, whoever is not signed in among them, on the node at
  * `path` and all below it, and keep what is said of each document from whoever opens its share link,
  * on every file and folder `isKept` holds for; or only count them, the documents alone, without `apply`. The
- * group `everyone`, which everyone with an account is in, gets what everyone else had, and a share
+ * group `users`, which everyone with an account is in, gets what everyone else had, and a share
  * link that opens the folder or document a node is in reads the node still, unless that is pinned or
  * holds the comments on a document or a folder.
- * Softlinks are left: what one grants is its target's to say. Interrupted, it stops between batches,
+ * Softlinks are left: what one grants is its target's to say. What is mounted there is closed too, where
+ * that takes nothing from who has an account: a host folder or an SFTP server keeps no access lists.
+ * What cannot be closed is passed over and told of in the answer. Interrupted, it stops between batches,
  * and run again it does the rest.
  */
-export const closeToOthers = async (cmd: Command, path: string, everyone: number, apply: boolean, isKept: (path: string) => boolean): Promise<Closed> => {
+export const closeToOthers = async (cmd: Command, path: string, apply: boolean, isKept: (path: string) => boolean): Promise<Closed> => {
   const { vfs } = cmd.sys;
   const open = new Set<string>();
   const told = new Set<string>();
   const seen = new Set<string>();
-  const mounts = new Set(vfs.mounts(ADMIN_ACCESS).map((mount) => mount.point.absPath));
+  const mounted = vfs.mounts(ADMIN_ACCESS);
+  const mounts = new Set(mounted.map((mount) => mount.point.absPath));
+  const readOnly = new Set<NodeEntry['vfs']>(mounted.filter((mount) => mount.options?.readonly).map((mount) => mount.vfs));
+  /** Whether a VFS keeps the access lists and attrs a node is given, once one was. */
+  const keepsGiven = new Map<NodeEntry['vfs'], boolean>();
+  const answer: Closed = { open: 0, told: 0, left: 0 };
+
+  type Change = { ref: NodeEntry; props?: Pick<Owned, 'mode' | 'acl'>; attrs?: typeof WORDS_KEPT };
+
+  /**
+   * Whether the VFS of `change` keeps the access list and attrs in it. They are written alone the first time
+   * some are given in a VFS, to see them kept before everyone else's bits are taken.
+   */
+  const isKeeping = async ({ ref, props, attrs }: Change): Promise<boolean> => {
+    const acl = props?.acl;
+    if (!acl && !attrs) return true;
+    let keeps = keepsGiven.get(ref.vfs);
+    if (keeps === undefined) {
+      const [outcome] = await vfs.updateEach(ADMIN_ACCESS, [{ ref, ...(acl ? { props: { acl } } : {}), ...(attrs ? { attrs } : {}) }]);
+      if (outcome.status === 'rejected') throw outcome.reason;
+      keeps = acl ? Boolean(outcome.value.props.acl?.length) : Array.isArray(outcome.value.attrs[VISITOR_ATTRS_ATTR]);
+      keepsGiven.set(ref.vfs, keeps);
+    }
+    return keeps;
+  };
+
+  /** Write `changes`, passing over those that cannot be. */
+  const write = async (changes: Change[]): Promise<void> => {
+    const writable: Change[] = [];
+    for (const change of changes) {
+      const { ref, props } = change;
+      try {
+        if (await isKeeping(change)) writable.push(change);
+        else if (props?.acl) leave(answer, ref.absPath, 'what it is mounted from keeps no access lists, so it has to be closed there');
+        // What keeps no attrs has none that say anything.
+        else if (props) writable.push({ ref, props });
+      } catch (error) {
+        leave(answer, ref.absPath, error);
+      }
+    }
+    for (const [at, outcome] of (await vfs.updateEach(ADMIN_ACCESS, writable)).entries()) {
+      const { ref: { absPath }, props } = writable[at];
+      if (outcome.status === 'rejected') leave(answer, absPath, outcome.reason);
+      else if (props && outcome.value.props.mode & OTHERS) leave(answer, absPath, 'what it is mounted from did not let its mode be changed');
+    }
+  };
 
   /** A node to look through: `inDocument` when it is a document or lies in one, and `links` are those that read it. */
   type Folder = { entry: NodeEntry; inDocument: boolean; links: AccessList };
@@ -163,19 +230,21 @@ export const closeToOthers = async (cmd: Command, path: string, everyone: number
   /** Settle the nodes `found`; answers those among them to look through. */
   const settle = async (found: Found[]): Promise<Folder[]> => {
     const next: Folder[] = [];
-    const changes: { ref: NodeEntry; props?: Pick<Owned, 'mode' | 'acl'>; attrs?: typeof WORDS_KEPT }[] = [];
+    const changes: Change[] = [];
     for (const { entry, node: { type, props, attrs }, childCount, within } of found) {
       if (within && props.softlink !== undefined) continue;
       // An id is one node's only in the VFS it is in.
       const id = `${entry.absPath.slice(0, -entry.vfsAbsPath.length)}\0${entry.id}`;
-      // What is under a document, its renditions and its text, is no document.
+      const isSaying = says(attrs);
+      // What is under a document, its renditions and its text, is no document. In a read-only mount nothing
+      // more will be said, so what says nothing now can stay as it is.
       const telling = !within?.inDocument && (type === 'file' || type === 'directory') && isKept(entry.absPath) &&
-        JSON.stringify(attrs[VISITOR_ATTRS_ATTR]) !== JSON.stringify(LINK_SHOWS);
-      if (telling && type === 'file') told.add(id);
+        JSON.stringify(attrs[VISITOR_ATTRS_ATTR]) !== JSON.stringify(LINK_SHOWS) && (isSaying || !readOnly.has(entry.vfs));
+      if (telling && isSaying && type === 'file') told.add(id);
       // A node may be in more than one folder: its access is settled once.
       // The comments folder of a document, or a comment on a folder: core gives no link an entry on them.
       const isSaid = within?.inDocument ? basename(entry.absPath) === 'comments' : props.tier === 'db' && basename(dirname(entry.absPath)) === 'comments';
-      const change = open.has(id) ? undefined : closed(props, everyone, attrs[PINNED_ATTR] === true || isSaid ? [] : within?.links ?? []);
+      const change = open.has(id) ? undefined : closed(props, attrs[PINNED_ATTR] === true || isSaid ? [] : within?.links ?? []);
       if (change) open.add(id);
       if (change || telling) changes.push({ ref: entry, ...(change ? { props: change } : {}), ...(telling ? { attrs: WORDS_KEPT } : {}) });
       if (seen.has(id)) continue;
@@ -186,44 +255,55 @@ export const closeToOthers = async (cmd: Command, path: string, everyone: number
         next.push({ entry, inDocument: within?.inDocument || type === 'file', links: readingLinks(change?.acl ?? props.acl) });
       }
     }
-    if (apply) {
-      for (const [at, outcome] of (await vfs.updateEach(ADMIN_ACCESS, changes)).entries()) {
-        // One removed meanwhile is open to nobody.
-        if (outcome.status === 'rejected' && !(outcome.reason instanceof NodeNotFoundError)) throw new Error(`${changes[at].ref.absPath}: ${outcome.reason}`);
-      }
-    }
+    if (apply) await write(changes);
     return next;
   };
 
   /** What is in `folder`, as it was listed; what is mounted in it is another VFS's. */
-  const inside = (folder: Folder, listing: NodeChildEntry[]): Promise<Found[]> =>
-    Promise.all(listing.map(async ({ name, node, childCount }) => {
+  const inside = async (folder: Folder, listing: NodeChildEntry[]): Promise<Found[]> => {
+    const found: Found[] = [];
+    for (const { name, node, childCount } of listing) {
       const absPath = join(folder.entry.absPath, name);
-      const entry = mounts.has(absPath)
-        ? await vfs.resolveEntry(ADMIN_ACCESS, absPath)
-        : { id: node.id, vfs: folder.entry.vfs, vfsAbsPath: join(folder.entry.vfsAbsPath, name), absPath };
-      return { entry, node, childCount, within: folder };
-    }));
+      if (!mounts.has(absPath)) {
+        found.push({ entry: { id: node.id, vfs: folder.entry.vfs, vfsAbsPath: join(folder.entry.vfsAbsPath, name), absPath }, node, childCount, within: folder });
+        continue;
+      }
+      try {
+        // A mount whose storage is away is listed as empty: only the mount says so.
+        const entry = await vfs.resolveEntry(ADMIN_ACCESS, absPath);
+        found.push({ entry, node: await vfs.get(ADMIN_ACCESS, entry), childCount: await vfs.childCount(ADMIN_ACCESS, entry), within: folder });
+      } catch (error) {
+        leave(answer, absPath, `what is mounted there cannot be read: ${error instanceof Error ? error.message : error}`);
+      }
+    }
+    return found;
+  };
 
   // To write, which refuses the administrator a softlink that someone else laid: it may lead anywhere.
-  const entry = await vfs.resolveEntry(ADMIN_ACCESS, path, { write: apply });
-  const [top] = await settle([{ entry, node: await vfs.get(ADMIN_ACCESS, entry), childCount: 0 }]);
+  const top = await vfs.resolveEntry(ADMIN_ACCESS, path, { write: apply });
+  const [first] = await settle([{ entry: top, node: await vfs.get(ADMIN_ACCESS, top), childCount: 0 }]);
   for (let after: string | undefined, more = true; more && !cmd.interrupted;) {
-    const page = await vfs.children(ADMIN_ACCESS, top.entry, { page: { limit: BATCH, after } });
-    let folders = await settle(await inside(top, page));
+    const page = await vfs.children(ADMIN_ACCESS, top, { page: { limit: BATCH, after } });
+    let folders = await settle(await inside(first, page));
     while (folders.length > 0 && !cmd.interrupted) {
       const some = folders.splice(0, BATCH);
       const found: Found[] = [];
       for (const [at, listing] of (await vfs.childrenMany(ADMIN_ACCESS, some.map((folder) => folder.entry))).entries()) {
-        if (listing.status === 'fulfilled') found.push(...await inside(some[at], listing.value));
-        else if (!(listing.reason instanceof NodeNotFoundError)) throw new Error(`${some[at].entry.absPath}: ${listing.reason}`);
+        if (listing.status === 'fulfilled') {
+          found.push(...await inside(some[at], listing.value));
+          continue;
+        }
+        const { absPath } = some[at].entry;
+        // What is not found may be a mount in it, with the folder there still, as is one whose storage does not answer.
+        const isThere = await vfs.exists(ADMIN_ACCESS, absPath).catch(() => true);
+        if (isThere) leave(answer, absPath, `it cannot be listed: ${listing.reason instanceof Error ? listing.reason.message : listing.reason}`);
       }
       folders = [...await settle(found), ...folders];
     }
     after = page.at(-1)?.name;
     more = page.length === BATCH;
   }
-  return { open: open.size, told: told.size };
+  return { ...answer, open: open.size, told: told.size };
 };
 
 /** The attrs only this module writes, each of which marks a file as one it has described. */
@@ -234,24 +314,31 @@ const PAGE = 500;
 
 /**
  * Keep what is said of every document that lies outside the library from whoever opens its share link,
- * or only count them without `apply`. One in a trash has no path and is passed over.
+ * or only count them without `apply`. One in a trash has no path and is passed over, and so is one that
+ * cannot be written, which the answer tells of.
  */
-export const keepElsewhere = async (cmd: Command, apply: boolean): Promise<number> => {
+export const keepElsewhere = async (cmd: Command, apply: boolean): Promise<Left & { told: number }> => {
   const found = new Set<string>();
+  const answer: Left = { left: 0 };
   for (const ref of MARKS) {
     let after: { value: null; id: string } | undefined;
     for (;;) {
       const where = [{ ref, op: 'exists' as const }, { ref: VISITOR_ATTRS_ATTR, op: 'missing' as const }];
       const rows = await cmd.sys.vfs.query(ADMIN_ACCESS, { types: ['file'], where, limit: PAGE, ...(after ? { after } : {}) });
       for (const { id, absPath } of rows) {
-        if (cmd.interrupted) return found.size;
+        if (cmd.interrupted) return { ...answer, told: found.size };
         if (found.has(id) || absPath.startsWith('/archive/documents/')) continue;
         found.add(id);
-        if (apply) await cmd.sys.vfs.update(ADMIN_ACCESS, absPath, { attrs: WORDS_KEPT });
+        if (!apply) continue;
+        try {
+          await cmd.sys.vfs.update(ADMIN_ACCESS, absPath, { attrs: WORDS_KEPT });
+        } catch (error) {
+          leave(answer, absPath, error);
+        }
       }
       if (rows.length < PAGE) break;
       after = { value: null, id: rows[rows.length - 1].id };
     }
   }
-  return found.size;
+  return { ...answer, told: found.size };
 };

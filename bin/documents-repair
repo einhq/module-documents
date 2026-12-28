@@ -8,9 +8,10 @@
  * account instead. Up to 0.2.6-dev.3 a document's share link let its visitor read what the household
  * says of it, the note, tags and fields, by a command; this keeps them from it. It says what it would
  * do; `--apply` does it.
- * Run again, it finds only what is left. The module's setup runs it once.
+ * Run again, it finds only what is left. EiN runs it once by itself (`repairs`), when what is mounted is
+ * there. What cannot be closed, as what is mounted read-only, fails it once the rest is.
  */
-import { ADMIN_ACCESS, type CmdReturn, type Command } from '@ein/client';
+import type { CmdReturn, Command } from '@ein/client';
 import { closeToOthers, keepElsewhere } from '@documents/access';
 import type { DocumentsRepairAnswer } from '@documents/api';
 import { DOCUMENTS_ROOT, ensureRoot, fail, isKeptPath } from '@documents/store';
@@ -21,12 +22,12 @@ const documentsRepair = async (cmd: Command): CmdReturn => {
     if (unknown) throw new Error(`unknown argument ${unknown}`);
     const apply = cmd.args.includes('--apply');
     if (apply) await ensureRoot(cmd);
-    const answer: DocumentsRepairAnswer = {
-      ...await closeToOthers(cmd, DOCUMENTS_ROOT, (await cmd.sys.vfs.get(ADMIN_ACCESS, DOCUMENTS_ROOT)).props.gid, apply, isKeptPath),
-      applied: apply,
-    };
-    answer.told += await keepElsewhere(cmd, apply);
+    const library = await closeToOthers(cmd, DOCUMENTS_ROOT, apply, isKeptPath);
+    const elsewhere = await keepElsewhere(cmd, apply);
     if (cmd.interrupted) throw new Error('interrupted; run it again for the rest');
+    const left = library.left + elsewhere.left;
+    if (left) throw new Error(`${left} could not be closed, kept or looked through, the first ${library.why ?? elsewhere.why}`);
+    const answer: DocumentsRepairAnswer = { open: library.open, told: library.told + elsewhere.told, applied: apply };
     if (cmd.json) await cmd.writeJSON(answer satisfies DocumentsRepairAnswer);
     else {
       await cmd.writeLn(

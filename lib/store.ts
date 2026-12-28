@@ -13,7 +13,7 @@
  * (`processing`), so the pipelines that read faces or picture vectors pass them by while every
  * document's text is read and indexed as soon as it lands. The root is the administrator's, so
  * both are set as the administrator, with the inbox and the folders for correspondents and types,
- * the first time any documents command runs.
+ * by the module's setup or the first documents command.
  */
 import { basename, dirname, resolve } from '@std/path';
 import { parse, stringify } from '@std/yaml';
@@ -112,22 +112,24 @@ const isDocumentDate = (value: string): boolean => {
 
 const isFolder = (path: string) => HOUSEHOLD_FOLDERS.some((folder) => path === folder || path.startsWith(`${folder}/`));
 
-/** Whether what is said of the node at `path` is kept from whoever is not signed in: the root and what is in it, but for the household's folders. */
+/** Whether what is said of the node at `path` has to be kept from whoever is not signed in: the root and what is in it, but for the household's folders, which hold no documents. */
 export const isKeptPath = (path: string): boolean => path === DOCUMENTS_ROOT || isDocumentPath(path);
 
 /** Whether `path` is a document of the library: a file under the root, not a label's file nor a file's own metadata. */
 export const isDocumentPath = (path: string): boolean => path.startsWith(`${DOCUMENTS_ROOT}/`) && !isFolder(path) && !path.includes('/metadata/');
 
 /**
- * Mark the root unlisted and wanting renditions and text, and make the inbox and the household's
+ * Mark the root unlisted, wanting renditions and text, and keeping what is said of what is put in it
+ * from whoever is not signed in, and make the inbox and the household's
  * folders, once, the fields' with the fields most paperwork asks for (`DEFAULT_FIELDS`); see the
  * file's comment.
  */
 export const ensureRoot = async (cmd: Command): Promise<void> => {
   const root = await cmd.sys.vfs.get(ADMIN_ACCESS, DOCUMENTS_ROOT).catch(() => undefined);
   if (!root) throw new DocumentError(`${DOCUMENTS_ROOT} is missing: run mod setup documents`);
-  if (root.attrs[UNLISTED_ATTR] !== true || JSON.stringify(root.attrs[PROCESSING_ATTR]) !== JSON.stringify(ROOT_PROCESSING)) {
-    await cmd.sys.vfs.update(ADMIN_ACCESS, DOCUMENTS_ROOT, { attrs: { [UNLISTED_ATTR]: true, [PROCESSING_ATTR]: ROOT_PROCESSING } });
+  const marks = { [UNLISTED_ATTR]: true, [PROCESSING_ATTR]: ROOT_PROCESSING, ...WORDS_KEPT };
+  if (Object.entries(marks).some(([name, value]) => JSON.stringify(root.attrs[name]) !== JSON.stringify(value))) {
+    await cmd.sys.vfs.update(ADMIN_ACCESS, DOCUMENTS_ROOT, { attrs: marks });
   }
   for (const dir of [INBOX, ...HOUSEHOLD_FOLDERS]) {
     if (await cmd.sys.vfs.exists(ADMIN_ACCESS, dir, { follow: false })) continue;
@@ -486,7 +488,8 @@ export const fileDocument = async (cmd: Command, path: string): Promise<FiledDoc
   /** Settle who reads the document where it is filed, `at`. */
   const settle = async (at: string): Promise<FiledDocument> => {
     // One put in the inbox with a mode of its own, by a move or over SFTP, may be anyone's to read.
-    await closeToOthers(cmd, at, (await cmd.sys.vfs.get(ADMIN_ACCESS, DOCUMENTS_ROOT)).props.gid, true, isKeptPath);
+    const { left, why } = await closeToOthers(cmd, at, true, isKeptPath);
+    if (left) await cmd.writeError(`${left} of it could not be closed to whoever is not signed in, the first ${why}\n`);
     const linksLeft = await moveLinks(cmd, at, at);
     return { from: path, path: at, ...(linksLeft ? { linksLeft } : {}) };
   };

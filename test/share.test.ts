@@ -2,7 +2,7 @@
  * A document's share link opens that document and nothing else of the paperwork, follows it as it is
  * filed and as its pages are changed, and opens nothing made of it with other documents; a
  * photo's opens nothing made of the photo. What earlier
- * releases left open to anyone who is not signed in is closed, once by the module's setup.
+ * releases left open to anyone who is not signed in is closed, once by EiN itself after the update.
  */
 import { assert, assertEquals } from '@std/assert';
 import type { ShareLink, ShareLinkCreated, ShareLinkOpened } from '@ein/api';
@@ -231,8 +231,8 @@ Deno.test({ name: 'a document shared by a link', sanitizeResources: false, sanit
     });
 
     await t.step('what everyone else could read is closed to them and left to those with an account', async () => {
-      const root = await vfs.get(ADMIN_ACCESS, ROOT);
-      assertEquals(root.attrs.closedToOthers, true);
+      // The module's setup has the root keep what is said of what is put in it.
+      assert(Array.isArray((await vfs.get(ADMIN_ACCESS, ROOT)).attrs.visitorAttrs));
       const old = await add('old.pdf');
       const own = await add('own.pdf');
       const less = await add('less.pdf');
@@ -295,8 +295,8 @@ const repairSteps = async (t: Deno.TestContext, vfs: NodeVFS, connect: (login?: 
       const made: string[] = [];
       vfs.updateEach = (async (...args: Parameters<typeof updateEach>) => {
         // As late as can be: each is listed as it was, and about to be closed.
-        for (const { ref } of args[1]) {
-          const at = typeof ref === 'object' && 'absPath' in ref ? String(ref.absPath) : '';
+        for (const { ref, props } of args[1]) {
+          const at = typeof ref === 'object' && 'absPath' in ref && props?.mode !== undefined ? String(ref.absPath) : '';
           if (!holders.includes(at) || made.includes(`${at}/late`)) continue;
           made.push(`${at}/late`);
           await vfs.create(ADMIN_ACCESS, 'directory', at, 'late');
@@ -359,9 +359,117 @@ const repairSteps = async (t: Deno.TestContext, vfs: NodeVFS, connect: (login?: 
       await admin.execString(`mkdir ${mnt} && mount ${mnt} memory && mkdir ${mnt}/sub && echo a > ${mnt}/a.pdf && echo b > ${mnt}/sub/b.pdf`);
       const mounted = [mnt, `${mnt}/a.pdf`, `${mnt}/sub`, `${mnt}/sub/b.pdf`];
       for (const path of mounted) await reopen(path);
+      // What a file's bytes are is no word of the household's.
+      await vfs.update(ADMIN_ACCESS, `${mnt}/a.pdf`, { attrs: { sha256: 'abc' } });
+      assertEquals((await admin.execJson<DocumentsRepairAnswer>('documents-repair')).told, 0);
       assert((await admin.execJson<DocumentsRepairAnswer>('documents-repair --apply')).open >= mounted.length);
       for (const path of mounted) assertEquals((await vfs.get(ADMIN_ACCESS, path)).props.mode & 0o006, 0, path);
       await admin.execString(`unmount ${mnt}`);
+    });
+
+    await t.step('what cannot be closed without taking it from accounts is left as it is and told of, and the rest is closed', async () => {
+      const host = await Deno.makeTempDir();
+      const [kept, locked, last] = [`${ROOT}/kept`, `${ROOT}/locked`, `${ROOT}/zz`];
+      try {
+        await Deno.writeTextFile(`${host}/a.pdf`, 'a');
+        await Deno.chmod(`${host}/a.pdf`, 0o644);
+        await Deno.chmod(host, 0o755);
+        await admin.execString(`mkdir ${kept} ${locked} ${last} && mount ${kept} filesystem filesPath=${host} && mount ${locked} filesystem filesPath=${host},readonly`);
+        await reopen(last);
+        // Nothing is said of a file that keeps no attrs.
+        assertEquals(await admin.execJson<DocumentsRepairAnswer>('documents-repair'), { open: 5, told: 0, applied: false });
+        const { success, error } = await admin.exec('documents-repair --apply');
+        assertEquals(success, false);
+        assert(String(error).includes(`4 could not be closed, kept or looked through, the first ${kept}: `), String(error));
+        assertEquals([(await Deno.stat(host)).mode! & 0o777, (await Deno.stat(`${host}/a.pdf`)).mode! & 0o777], [0o755, 0o644]);
+        assertEquals((await bo.execString(`cat ${kept}/a.pdf`)).trim(), 'a');
+        assertEquals((await vfs.get(ADMIN_ACCESS, last)).props.mode & 0o006, 0);
+        // Filed where it lies, it is told of and filed all the same.
+        const filed = await admin.execString(`CFG_DOCUMENTS_PATH=kept document-file ${kept}/a.pdf 2>&1`);
+        assert(filed.includes(`1 of it could not be closed to whoever is not signed in, the first ${kept}/a.pdf: `), filed);
+        assertEquals((await Deno.stat(`${host}/a.pdf`)).mode! & 0o777, 0o644);
+        // One closed already is no failure, in a mount that is read-only too.
+        await Deno.chmod(`${host}/a.pdf`, 0o640);
+        await Deno.chmod(host, 0o750);
+        assertEquals(await admin.execJson<DocumentsRepairAnswer>('documents-repair --apply'), { open: 0, told: 0, applied: true });
+      } finally {
+        for (const path of [kept, locked]) await admin.exec(`unmount ${path}`);
+        await Deno.remove(host, { recursive: true });
+      }
+      // As EiN runs it by itself after an update.
+      await admin.execString('repairs run documents/others');
+    });
+
+    await t.step('a document outside the library that cannot be written is told of, and the others are kept', async () => {
+      const said = { mimetype: 'application/pdf', note: 'ours alone', documentDate: '2025-01-02' };
+      const paths = ['/srv/shelf/a.pdf', '/srv/shelf/b.pdf'];
+      await admin.execString('mkdir -p /srv/shelf && echo a > /srv/shelf/a.pdf && echo b > /srv/shelf/b.pdf');
+      for (const path of paths) await vfs.update(ADMIN_ACCESS, path, { attrs: said });
+      const update = vfs.update.bind(vfs);
+      vfs.update = ((...args: Parameters<typeof update>) => args[1] === paths[0] ? Promise.reject(new Error('no answer')) : update(...args)) as typeof vfs.update;
+      try {
+        const { success, error } = await admin.exec('documents-repair --apply');
+        assertEquals(success, false);
+        assert(String(error).includes(`1 could not be closed, kept or looked through, the first ${paths[0]}: no answer`), String(error));
+      } finally {
+        vfs.update = update;
+      }
+      assert(Array.isArray((await vfs.get(ADMIN_ACCESS, paths[1])).attrs.visitorAttrs));
+      assertEquals(await admin.execJson<DocumentsRepairAnswer>('documents-repair --apply'), { open: 0, told: 1, applied: true });
+    });
+
+    await t.step('a mount whose folder is gone is told of, and all beside it is closed', async () => {
+      const host = await Deno.makeTempDir();
+      const [holder, other] = [`${ROOT}/holder`, `${ROOT}/other`];
+      await admin.execString(`mkdir -p ${holder}/gone ${holder}/beside ${other}/sub && mount ${holder}/gone filesystem filesPath=${host}`);
+      await Deno.remove(host);
+      try {
+        for (const path of [`${holder}/beside`, other, `${other}/sub`]) await reopen(path);
+        const { success, error } = await admin.exec('documents-repair --apply');
+        assertEquals(success, false);
+        assert(String(error).includes(`the first ${holder}/gone: `), String(error));
+        for (const path of [`${holder}/beside`, other, `${other}/sub`]) assertEquals((await vfs.get(ADMIN_ACCESS, path)).props.mode & 0o006, 0, path);
+      } finally {
+        await admin.exec(`unmount ${holder}/gone`);
+      }
+    });
+
+    await t.step('a folder whose storage stops answering is told of, and what is beside it is closed', async () => {
+      const [away, beside] = [`${ROOT}/away`, `${ROOT}/beside`];
+      await admin.execString(`mkdir -p ${away}/sub ${beside}/sub`);
+      await vfs.update(ADMIN_ACCESS, `${beside}/sub`, { props: { mode: 0o775 } });
+      const childrenMany = vfs.childrenMany.bind(vfs);
+      const exists = vfs.exists.bind(vfs);
+      const lost = new Error('connection lost');
+      vfs.childrenMany = (async (...args: Parameters<typeof childrenMany>) => {
+        const listings = await childrenMany(...args);
+        return listings.map((listing, at) => {
+          const ref = args[1][at];
+          return typeof ref === 'object' && ref.absPath === away ? { status: 'rejected', reason: lost } : listing;
+        });
+      }) as typeof vfs.childrenMany;
+      vfs.exists = ((...args: Parameters<typeof exists>) => args[1] === away ? Promise.reject(lost) : exists(...args)) as typeof vfs.exists;
+      try {
+        const { success, error } = await admin.exec('documents-repair --apply');
+        assertEquals(success, false);
+        assert(String(error).includes(`the first ${away}: it cannot be listed: connection lost`), String(error));
+      } finally {
+        vfs.childrenMany = childrenMany;
+        vfs.exists = exists;
+      }
+      assertEquals((await vfs.get(ADMIN_ACCESS, `${beside}/sub`)).props.mode & 0o006, 0);
+    });
+
+    await t.step('a folder that cannot be listed fails it, so that it is not taken for done', async () => {
+      const childrenMany = vfs.childrenMany.bind(vfs);
+      vfs.childrenMany = ((_access, refs) => Promise.resolve(refs.map(() => ({ status: 'rejected', reason: new Error('no answer') })))) as typeof vfs.childrenMany;
+      try {
+        const { success, error } = await admin.exec('documents-repair --apply');
+        assertEquals(success, false);
+        assert(String(error).includes('no answer'), String(error));
+      } finally {
+        vfs.childrenMany = childrenMany;
+      }
     });
 
     await t.step("filing someone's softlink changes nothing of what it leads to", async () => {
